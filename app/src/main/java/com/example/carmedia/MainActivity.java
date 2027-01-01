@@ -43,6 +43,8 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.PopupMenu;
+import android.view.MenuItem;
 import android.widget.Toast;
 
 /**
@@ -371,6 +373,7 @@ public class MainActivity extends Activity implements Browser.Ui {
             addButton(second, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
         }
         second.addView(buildAddress(), new LinearLayout.LayoutParams(0, dp(42), 1));
+        addButton(second, R.drawable.ic_more, "Page options", this::showPageMenu);
         if (toolbar == FLOATING) {
             addButton(second, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
         }
@@ -417,6 +420,20 @@ public class MainActivity extends Activity implements Browser.Ui {
             all.addView(toolbar, bar);
         }
         return all;
+    }
+
+    private void showPageMenu(View anchor) {
+        hideKeyboard();
+        PopupMenu menu = new PopupMenu(this, anchor);
+        MenuItem desktop = menu.getMenu().add("Desktop site");
+        desktop.setCheckable(true);
+        desktop.setChecked(browser.tab().desktop);
+        desktop.setOnMenuItemClickListener(item -> {
+            expand(false);
+            browser.setDesktop(!browser.tab().desktop);
+            return true;
+        });
+        menu.show();
     }
 
     private View floatingCard(View card, int radius) {
@@ -653,6 +670,11 @@ public class MainActivity extends Activity implements Browser.Ui {
         leave.start();
     }
 
+    @Override public void onShared() {
+        screen = null;
+        expand(false, false);
+    }
+
     @Override public void onBrowserChanged() {
         Browser.Tab tab = browser.tab();
         attachPage();
@@ -773,7 +795,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         newTabPage.removeAllViews();
         newTabPage.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        TextView title = text("AutoExplorer", 28, ink);
+        TextView title = text("AAExplorer", 28, ink);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(68), 0, dp(16));
         newTabPage.addView(title, new LinearLayout.LayoutParams(match(), wrap()));

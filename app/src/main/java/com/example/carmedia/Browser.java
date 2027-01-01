@@ -14,6 +14,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.PermissionRequest;
@@ -50,6 +51,8 @@ final class Browser {
         void onProgress();
         void onEnterFullscreen(View video);
         void onExitFullscreen();
+        /** A shared page is about to show: nothing should be left lying over it. */
+        void onShared();
     }
 
     final class Tab {
@@ -58,6 +61,8 @@ final class Browser {
         String title = "";
         Bitmap icon;
         int progress = 100;
+        /** Ask sites for the pages they give a computer. */
+        boolean desktop;
 
         String label() {
             if (!title.isEmpty()) return title;
@@ -90,6 +95,9 @@ final class Browser {
     private static final String PAUSE =
             "[].slice.call(document.querySelectorAll('video,audio'))"
             + ".forEach(function(e){if(!e.muted)e.pause();})";
+
+    /** How far the car's next and previous buttons move through what is playing. */
+    private static final int JUMP_SECONDS = 10;
 
     @SuppressLint("StaticFieldLeak") // Holds the application context only, see detach().
     private static Browser instance;
@@ -138,6 +146,10 @@ final class Browser {
                 tabs.add(tab);
             }
         }
+        String desktop = prefs.getString("desktop", "");
+        for (int i = 0; i < Math.min(tabs.size(), desktop.length()); i++) {
+            tabs.get(i).desktop = desktop.charAt(i) == '1';
+        }
         if (tabs.isEmpty()) tabs.add(new Tab());
         current = Math.max(0, Math.min(prefs.getInt("current", 0), tabs.size() - 1));
 
@@ -146,6 +158,8 @@ final class Browser {
             @Override public void onPlay() { run(PLAY); }
             @Override public void onPause() { run(PAUSE); }
             @Override public void onStop() { stopPlayback(); }
+            @Override public void onSkipToNext() { jump(JUMP_SECONDS); }
+            @Override public void onSkipToPrevious() { jump(-JUMP_SECONDS); }
             @Override public void onSeekTo(long ms) {
                 run("if(window.__carMedia)window.__carMedia.currentTime=" + ms / 1000.0);
             }
@@ -198,6 +212,51 @@ final class Browser {
         tab().icon = null;
         show().loadUrl(url);
         changed();
+    }
+
+    /**
+     * Opens a page sent from another app, in a tab of its own unless the current one is blank
+     * or there is no room. With no screen attached the page waits, so it cannot play unseen.
+     */
+    void openShared(String url) {
+        run(PAUSE);
+        exitFullscreen();
+        if (!tab().url.isEmpty()) newTab();
+        Tab tab = tab();
+        tab.url = url;
+        tab.title = "";
+        tab.icon = null;
+        if (tab.web != null) tab.web.loadUrl(url);
+        if (ui != null) ui.onShared();
+        changed();
+    }
+
+    /** Whether the browser is in view on a screen other than the phone's own. */
+    boolean isOnCarScreen() {
+        return ui != null && screenOn
+                && webContext.getBaseContext().getDisplay().getDisplayId()
+                != Display.DEFAULT_DISPLAY;
+    }
+
+    void setDesktop(boolean on) {
+        Tab tab = tab();
+        tab.desktop = on;
+        if (tab.web != null) {
+            applyDesktop(tab.web, on);
+            if (!tab.url.isEmpty()) {
+                tab.web.loadUrl(on ? Web.desktopAddress(tab.url) : tab.url);
+            }
+        }
+        changed();
+    }
+
+    private void applyDesktop(WebView web, boolean on) {
+        WebSettings s = web.getSettings();
+        // A null user agent puts the WebView's own back.
+        s.setUserAgentString(on
+                ? Web.desktopAgent(WebSettings.getDefaultUserAgent(app)) : null);
+        s.setUseWideViewPort(on);
+        s.setLoadWithOverviewMode(on);
     }
 
     boolean newTab() {
@@ -341,6 +400,12 @@ final class Browser {
         }
     }
 
+    private void jump(int seconds) {
+        run("(function(){var e=window.__carMedia;if(!e)return;"
+                + "var t=Math.max(0,e.currentTime+(" + seconds + "));"
+                + "e.currentTime=isFinite(e.duration)?Math.min(t,e.duration):t;})()");
+    }
+
     private void changed() {
         save();
         if (ui != null) ui.onBrowserChanged();
@@ -348,9 +413,14 @@ final class Browser {
 
     private void save() {
         StringBuilder urls = new StringBuilder();
-        for (Tab tab : tabs) urls.append(tab.url.isEmpty() ? "-" : tab.url).append('\n');
+        StringBuilder desktop = new StringBuilder();
+        for (Tab tab : tabs) {
+            urls.append(tab.url.isEmpty() ? "-" : tab.url).append('\n');
+            desktop.append(tab.desktop ? '1' : '0');
+        }
         prefs.edit()
                 .putString("tabs", urls.toString())
+                .putString("desktop", desktop.toString())
                 .putInt("current", current)
                 .putString("bookmarks", Web.encode(bookmarks))
                 .apply();
@@ -403,7 +473,9 @@ final class Browser {
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                         | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
-                        | PlaybackState.ACTION_SEEK_TO)
+                        | PlaybackState.ACTION_SEEK_TO
+                        | PlaybackState.ACTION_SKIP_TO_NEXT
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                 .setState(on ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                         positionMs, on ? 1f : 0f)
                 .build());
@@ -473,6 +545,7 @@ final class Browser {
             }
         });
         web.setWebChromeClient(new Chrome(tab));
+        if (tab.desktop) applyDesktop(web, true);
         return web;
     }
 

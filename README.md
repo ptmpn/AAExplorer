@@ -1,4 +1,4 @@
-# AutoExplorer (parked-only browser)
+# AAExplorer (parked-only browser)
 
 A full-window Chrome-style browser with tabs and bookmarks, for a Pixel 9 Pro XL
 with a Hyundai Ioniq 5 N Line. Personal use only.
@@ -54,7 +54,7 @@ The emulator cannot run Android Auto, so this checks the app only, not how the c
 ~/Library/Android/sdk/platform-tools/adb -s <serial> install -r ~/Projects/car-media/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-5. Open **AutoExplorer** on the phone once and close it again.
+5. Open **AAExplorer** on the phone once and close it again.
 6. In Android Auto settings, tap **Version** 10 times, then three-dot menu, **Developer settings**,
    turn on **Unknown sources**.
 
@@ -64,7 +64,7 @@ Installing from the Mac, or through the Files app, did not give a working entry.
 
 ### A. In the car
 
-Park, connect and open AutoExplorer from the launcher.
+Park, connect and open AAExplorer from the launcher.
 
 ### B. At the desk (Desktop Head Unit)
 
@@ -84,7 +84,7 @@ The desk head unit may not show the new beta layout.
 
 ### What to check
 
-- Is AutoExplorer listed, and does it open full screen or in a smaller window?
+- Is AAExplorer listed, and does it open full screen or in a smaller window?
 - Play YouTube and Monomax, try full screen.
 - Start driving, with a passenger watching the screen: the app must leave the screen. Check that
   sound continues and a media card appears over the map.

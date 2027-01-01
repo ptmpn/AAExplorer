@@ -4,6 +4,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Address bar rules and the bookmark list format. Plain Java so it can be unit tested. */
 final class Web {
@@ -33,6 +35,24 @@ final class Web {
         } catch (java.io.UnsupportedEncodingException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** What another app shared: the first web address in it, else a search for the words. */
+    static String fromShare(String shared) {
+        Matcher link = Pattern.compile("(?i)https?://\\S+").matcher(shared);
+        return link.find() ? link.group() : toUrl(shared);
+    }
+
+    /** The WebView's own user agent, reworded as the same browser on a desktop computer. */
+    static String desktopAgent(String mobile) {
+        return mobile.replaceFirst("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)")
+                .replace("Version/4.0 ", "")
+                .replace(" Mobile", "");
+    }
+
+    /** YouTube's phone address stays a phone page whatever the browser says it is. */
+    static String desktopAddress(String url) {
+        return url.replaceFirst("^https://m\\.youtube\\.com", "https://www.youtube.com");
     }
 
     /** One bookmark per line: address, tab, title. */
