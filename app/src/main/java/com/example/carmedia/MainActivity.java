@@ -1456,7 +1456,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         });
 
         settingsHeading("Browser", true);
-        int agent = prefs.getInt("agent", 0);
+        int agent = prefs.getInt("agent", 1);
         choiceRow("User agent", AGENT_NAMES, agent, choice -> {
             browser.restart();
             prefs.edit().putInt("agent", choice).apply();

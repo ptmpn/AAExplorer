@@ -343,7 +343,7 @@ final class Browser {
 
     /** Whether sites are asked for the pages they give a computer, as they are unless changed. */
     private boolean desktop() {
-        return app.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("agent", 0) == 0;
+        return app.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("agent", 1) == 0;
     }
 
     private void load(WebView web, String url) {
