@@ -83,6 +83,27 @@ final class Web {
             + "(document.head||document.documentElement).appendChild(s);"
             + "dispatchEvent(new Event('resize'));})()";
 
+    /**
+     * Presses the page's own previous or next button. Without one, previous goes back a page on
+     * YouTube, and anything else seeks again.
+     */
+    static String trackScript(int direction, int seconds) {
+        String word = direction > 0 ? "next" : "previous";
+        String find = ".ytp-" + (direction > 0 ? "next" : "prev") + "-button,"
+                + "[aria-label^=\"" + word + " video\" i],[title^=\"" + word + " video\" i],"
+                + "[aria-label^=\"" + word + " episode\" i],[title^=\"" + word + " episode\" i],"
+                + "[aria-label^=\"" + word + " track\" i],[title^=\"" + word + " track\" i]";
+        return "(function(){var all=document.querySelectorAll('" + find + "');"
+                + "for(var i=0;i<all.length;i++){var b=all[i];"
+                + "if(b.getClientRects().length&&!b.disabled"
+                + "&&b.getAttribute('aria-disabled')!=='true'){b.click();return;}}"
+                + (direction < 0 ? "if(/(^|\\.)youtube\\.com$/.test(location.hostname)"
+                        + "&&location.pathname==='/watch'){history.back();return;}" : "")
+                + "var e=window.__carMedia;if(!e)return;"
+                + "var t=Math.max(0,e.currentTime+(" + direction * seconds + "));"
+                + "e.currentTime=isFinite(e.duration)?Math.min(t,e.duration):t;})()";
+    }
+
     /** One bookmark per line: address, tab, title. */
     static String encode(List<Bookmark> bookmarks) {
         StringBuilder out = new StringBuilder();

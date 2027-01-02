@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.Message;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -119,6 +120,8 @@ final class Browser {
     /** How long a button is held before it repeats, and how often it then does. */
     private static final int HOLD_MS = 600;
     private static final int REPEAT_MS = 400;
+    /** The longest gap between two presses that still counts as a double press. */
+    private static final int DOUBLE_MS = 500;
 
     @SuppressLint("StaticFieldLeak") // Holds the application context only, see detach().
     private static Browser instance;
@@ -161,6 +164,8 @@ final class Browser {
     private boolean hasMedia;
     private int heldDirection;
     private int heldSteps;
+    private int lastDirection;
+    private long lastPress;
     private final Runnable holdSeek = new Runnable() {
         @Override public void run() {
             jump(heldDirection * JUMP_SECONDS);
@@ -600,8 +605,8 @@ final class Browser {
     }
 
     /**
-     * The steering wheel's buttons. On a video, previous and next seek, and keep seeking
-     * while held; otherwise they go back and forward, and play/pause presses Enter.
+     * The steering wheel's buttons. On a video, previous and next seek, keep seeking while
+     * held, and change track when pressed twice; otherwise they go back and forward, and play/pause presses Enter.
      */
     boolean mediaKey(KeyEvent event) {
         int direction;
@@ -630,9 +635,7 @@ final class Browser {
             handler.removeCallbacks(holdSeek);
         } else if (event.getRepeatCount() == 0) {
             handler.removeCallbacks(holdSeek);
-            boolean seeking = videoMode();
-            step(direction);
-            if (seeking) {
+            if (step(direction)) {
                 heldDirection = direction;
                 heldSteps = 0;
                 handler.postDelayed(holdSeek, HOLD_MS);
@@ -641,15 +644,24 @@ final class Browser {
         return true;
     }
 
-    private void step(int direction) {
+    /** One press of previous or next. True when it seeked, so holding on may seek further. */
+    private boolean step(int direction) {
         if (videoMode()) {
-            jump(direction * JUMP_SECONDS);
-            return;
+            long now = SystemClock.uptimeMillis();
+            boolean twice = direction == lastDirection && now - lastPress <= DOUBLE_MS;
+            lastDirection = twice ? 0 : direction;
+            lastPress = now;
+            // The first press has already seeked: waiting for a second would slow every seek.
+            if (twice) run(Web.trackScript(direction, JUMP_SECONDS));
+            else jump(direction * JUMP_SECONDS);
+            return !twice;
         }
         WebView web = tab().web;
-        if (web == null) return;
-        if (direction > 0) web.goForward();
-        else web.goBack();
+        if (web != null) {
+            if (direction > 0) web.goForward();
+            else web.goBack();
+        }
+        return false;
     }
 
     private void pressEnter() {

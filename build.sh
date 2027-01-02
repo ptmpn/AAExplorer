@@ -15,7 +15,7 @@ mkdir -p "$RUN/res" "$RUN/gen" "$RUN/classes" "$RUN/test" "$RUN/dex" "$(dirname 
 "$TOOLS/aapt2" compile --dir app/src/main/res -o "$RUN/res/res.zip"
 sed "s|<manifest |<manifest package=\"$PKG\" |" app/src/main/AndroidManifest.xml > "$RUN/AndroidManifest.xml"
 "$TOOLS/aapt2" link -I "$JAR" --manifest "$RUN/AndroidManifest.xml" --java "$RUN/gen" \
-    --min-sdk-version 35 --target-sdk-version 36 --version-code 4 --version-name 0.3 \
+    --min-sdk-version 35 --target-sdk-version 36 --version-code 5 --version-name 0.1.0 \
     --debug-mode -o "$RUN/app.apk" "$RUN/res/res.zip"
 javac -Xlint:-options -source 17 -target 17 -classpath "$JAR" -d "$RUN/classes" \
     $(find app/src/main/java "$RUN/gen" -name '*.java')
