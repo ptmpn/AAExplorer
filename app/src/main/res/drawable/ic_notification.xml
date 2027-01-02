@@ -1,12 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A serif epsilon with a backslash across its tail, which reads as an x. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="60" android:viewportHeight="60">
-    <group android:translateX="-28.5" android:translateY="-26.5">
-        <path android:fillColor="#FFFFFFFF"
-            android:pathData="M70,33 C65,30 59,29 53,29 C42,29 34,34 34,42 C34,48 39,51.5 46,53 C37,55 31,60 31,67 C31,75 40,80 52,80 C61,80 66,76 72,70 L83,59 L79,59 L69,69 C65,73 61,75 55,75 C47,75 42,71 42,65 C42,59 47,55.5 55,55.5 L62,55.5 L62,51.5 L55,51.5 C48,51.5 44,47 44,41 C44,35 48,32 54,32 C60,32 64,35 67,43 L70,43 Z" />
-        <path android:fillColor="#FFFFFFFF"
-            android:pathData="M55,59 L66,59 L83,84 L72,84 Z M52,59 H69 V61 H52 Z M69,82 H86 V84 H69 Z M74,59 H88 V61 H74 Z" />
-    </group>
-</vector>
+<!-- The app's mark, white on transparent, cut close for the small notification icon. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/ic_mark" />

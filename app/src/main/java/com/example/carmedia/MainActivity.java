@@ -6,6 +6,11 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.UiModeManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.view.Display;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -13,6 +18,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,6 +26,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -43,8 +50,6 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.PopupMenu;
-import android.view.MenuItem;
 import android.widget.Toast;
 
 /**
@@ -59,24 +64,34 @@ public class MainActivity extends Activity implements Browser.Ui {
     private static final int GREEN = Color.rgb(67, 147, 143);
     private static final int RED = Color.rgb(218, 56, 50);
 
-    private static final int[] SIZES = {85, 100, 120, 140};
-    private static final String[] SIZE_NAMES = {"Small", "Default", "Large", "Extra large"};
+    private static final int[] SIZES = {100, 120, 140, 175, 210};
+    private static final String[] SIZE_NAMES = {"Small", "Default", "Large", "XL", "XXL"};
+    private static final int DEFAULT_SIZE = 120;
     private static final int[] THEMES = {
             UiModeManager.MODE_NIGHT_AUTO, UiModeManager.MODE_NIGHT_NO,
             UiModeManager.MODE_NIGHT_YES};
     private static final String[] THEME_NAMES = {"Auto", "Light", "Dark"};
+    /** The tubes of each style take turns in its colours. */
+    private static final int[] CRAYON_COLOURS = {BLUE, GREEN, YELLOW, RED};
+    /** Purple, and pink as its lighter shade: both blended from the brand blue and red. */
+    private static final int[] NEON_COLOURS = {
+            glow(blend(BLUE, RED, 0.45f), 0.75f), glow(blend(BLUE, RED, 0.6f), 0.55f)};
     /** How long every transition takes. */
     private static final int MOTION_MS = 300;
     private static final String BOOKMARKS = "bookmarks";
     private static final String SETTINGS = "settings";
     private static final String[] POSITION_NAMES = {
             "Top left", "Top right", "Bottom left", "Bottom right"};
-    private static final String[] LAYOUT_NAMES = {"Floating", "Side bar"};
+    private static final String[] LAYOUT_NAMES = {"Sidebar", "Floating"};
     private static final int FLOATING = 0;
     private static final int SIDE_BAR = 1;
-    private static final int[] HIDE_SECONDS = {1, 5, 10, 15, 20, 0};
-    private static final String[] HIDE_NAMES = {"1s", "5s", "10s", "15s", "20s", "Never"};
-    private static final String[] STYLE_NAMES = {"Flat", "Glassy"};
+    private static final int[] HIDE_SECONDS = {0, 1, 5, 10, 15, 20};
+    private static final String[] HIDE_NAMES = {"Never", "1s", "5s", "10s", "15s", "20s"};
+    private static final String[] STYLE_NAMES = {"Glass", "Flat", "Crayon", "Neon"};
+    /** What is stored for each name, in the same order. */
+    private static final int[] STYLES = {1, 0, 2, 3};
+    private static final int CRAYON = 2;
+    private static final int NEON = 3;
 
     /** The back, forward and reload buttons, present in both toolbars. */
     private static final class Nav {
@@ -89,6 +104,8 @@ public class MainActivity extends Activity implements Browser.Ui {
     private SharedPreferences prefs;
     private int scale;
     private boolean night;
+    private boolean tubes;
+    private int[] tubeColours;
     private int surface;
     private int variant;
     private int ink;
@@ -97,6 +114,13 @@ public class MainActivity extends Activity implements Browser.Ui {
     private int accent;
 
     private FrameLayout root;
+    /** The toolbar is a side bar on this screen. */
+    private boolean rail;
+    private int densityDpi;
+    /** Between onStart and onStop; a stopped screen must not take the page back. */
+    private boolean started;
+    private SharedPreferences.OnSharedPreferenceChangeListener settingsListener;
+    private BroadcastReceiver carListener;
 
     private FrameLayout webHolder;
     private ScrollView newTabScroll;
@@ -138,17 +162,21 @@ public class MainActivity extends Activity implements Browser.Ui {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
 
+        if (moveToOtherScreen()) return;
         browser = Browser.get(this);
         prefs = getSharedPreferences("ui", MODE_PRIVATE);
-        scale = prefs.getInt("size", 100);
+        applyNewDefaults();
+        scale = prefs.getInt("size", DEFAULT_SIZE);
+        densityDpi = getResources().getConfiguration().densityDpi;
         screen = saved == null ? null : saved.getString("screen");
         int position = prefs.getInt("position", 0);
         barTop = position < 2;
         barLeft = position % 2 == 0;
-        toolbar = Math.min(prefs.getInt("toolbar", FLOATING), SIDE_BAR);
-        if (toolbar != FLOATING) barTop = barLeft = true;
+        toolbar = Math.min(prefs.getInt("toolbar", SIDE_BAR), SIDE_BAR);
+        rail = toolbar == SIDE_BAR && !isRemote();
+        if (rail || isRemote()) barTop = barLeft = true;
         hideSeconds = prefs.getInt("hide", 0);
-        glass = prefs.getInt("style", 0) == 1;
+        glass = prefs.getInt("style", 1) == 1;
         pickColours();
 
         root = new FrameLayout(this);
@@ -160,15 +188,59 @@ public class MainActivity extends Activity implements Browser.Ui {
             return WindowInsets.CONSUMED;
         });
 
-        root.addView(buildBrowser(), new FrameLayout.LayoutParams(match(), match()));
+        root.addView(isRemote() ? buildRemote() : buildBrowser(), new FrameLayout.LayoutParams(match(), match()));
         setContentView(root);
 
         int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         root.getWindowInsetsController().setSystemBarsAppearance(night ? 0 : bars, bars);
 
-        browser.attach(this, this);
+        settingsListener = (changed, key) -> onSettingChanged(key);
+        prefs.registerOnSharedPreferenceChangeListener(settingsListener);
+
+        if (isRemote()) browser.watch(this);
+        else browser.attach(this, this);
+        started = !isRemote();
         onBrowserChanged();
+    }
+
+    /** True on the phone while a car is connected: controls only, the page is on the car. */
+    boolean isRemote() {
+        return false;
+    }
+
+    /** Opens the right screen if this is the wrong one for where the app is now. */
+    private boolean moveToOtherScreen() {
+        boolean onPhone = getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY;
+        boolean wanted = onPhone && CarLink.isProjecting(this);
+        if (wanted == isRemote()) return false;
+        startActivity(new Intent(this, wanted ? RemoteActivity.class : MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        finish();
+        return true;
+    }
+
+    /** Moves existing installs to the new layout and style once; later choices stick. */
+    private void applyNewDefaults() {
+        if (prefs.getInt("defaults", 1) >= 2) return;
+        SharedPreferences.Editor edit = prefs.edit().putInt("defaults", 2);
+        edit.putInt("toolbar", SIDE_BAR).putInt("style", 1);
+        if (prefs.getInt("size", DEFAULT_SIZE) < DEFAULT_SIZE) edit.putInt("size", DEFAULT_SIZE);
+        edit.apply();
+    }
+
+    /** Settings can be changed from the phone while the car shows the page. */
+    private void onSettingChanged(String key) {
+        if ("size".equals(key) || "theme".equals(key) || "style".equals(key) || "toolbar".equals(key)
+                || "position".equals(key)) {
+            recreate();
+        } else if ("scale".equals(key)) {
+            // Lays the page out again, without reloading it.
+            onBrowserChanged();
+        } else if ("hide".equals(key)) {
+            hideSeconds = prefs.getInt("hide", 0);
+            onBrowserChanged();
+        }
     }
 
     private boolean isNight(Configuration config) {
@@ -184,12 +256,55 @@ public class MainActivity extends Activity implements Browser.Ui {
         muted = night ? Color.rgb(154, 160, 166) : Color.rgb(95, 99, 104);
         outline = night ? Color.rgb(95, 99, 104) : Color.rgb(218, 220, 224);
         accent = night ? BLUE_ON_DARK : BLUE;
+        int style = prefs.getInt("style", 1);
+        tubes = style == CRAYON || style == NEON;
+        tubeColours = style == NEON ? NEON_COLOURS : CRAYON_COLOURS;
+    }
+
+    private static int blend(int a, int b, float share) {
+        return Color.rgb(Math.round(Color.red(a) * share + Color.red(b) * (1 - share)),
+                Math.round(Color.green(a) * share + Color.green(b) * (1 - share)),
+                Math.round(Color.blue(a) * share + Color.blue(b) * (1 - share)));
+    }
+
+    /** The same hue at full brightness, as a lit tube would show it. */
+    private static int glow(int colour, float saturation) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(colour, hsv);
+        return Color.HSVToColor(new float[] {hsv[0], saturation, 1});
+    }
+
+    private int tubeColour(int turn) {
+        return tubeColours[turn % tubeColours.length];
+    }
+
+    /** A glowing box in the Crayon and Neon styles, the turn-th colour of the set. */
+    private Drawable tube(int turn, int radiusDp) {
+        return tube(turn, radiusDp, false);
+    }
+
+    /** Neon's edge runs from one of its colours into the other; crayon draws in one at a time. */
+    private Drawable tube(int turn, int radiusDp, boolean strong) {
+        int from = tubeColour(turn);
+        boolean neonStyle = tubeColours == NEON_COLOURS;
+        int to = neonStyle ? tubeColour(turn + 1) : from;
+        float line = getResources().getDisplayMetrics().density * (strong ? 2.5f : 1.2f);
+        // Crayon's halo is narrower and fainter than neon's.
+        int halo = raw(neonStyle ? 5 : 3) + (strong ? raw(1) : 0);
+        return new NeonShape(from, to, night, dp(radiusDp), line, halo, neonStyle ? 20 : 8);
+    }
+
+    /** A filled pill or box; in the tube styles a glowing one instead. */
+    private Drawable box(int colour, int radiusDp, int turn) {
+        return tubes ? tube(turn, radiusDp) : round(colour, radiusDp);
     }
 
     /** Rebuilds the screen when light and dark swap; the browser's pages stay loaded. */
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (isNight(config) != night) recreate();
+        if (isFinishing() || moveToOtherScreen()) return;
+        // A new density means the window went to another screen; everything is sized for the old.
+        if (isNight(config) != night || config.densityDpi != densityDpi) recreate();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -218,13 +333,14 @@ public class MainActivity extends Activity implements Browser.Ui {
 
         // A side bar takes its own space, and the page sits beside it.
         int side = 0;
-        if (toolbar == SIDE_BAR) side = dp(56);
+        if (rail) side = dp(56);
 
-        webHolder = new FrameLayout(this);
+        webHolder = fittingHolder();
         frame.addView(webHolder, beside(side, match(), Gravity.TOP));
 
         newTabPage = column();
         newTabScroll = scroller(newTabPage);
+        if (tubes && night) newTabScroll.setBackgroundColor(Color.BLACK);
         frame.addView(newTabScroll, beside(side, match(), Gravity.TOP));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -232,7 +348,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         frame.addView(progress, beside(side, dp(3), Gravity.TOP));
 
         miniBar = null;
-        if (toolbar == FLOATING) {
+        if (!rail) {
             miniBar = buildMiniBar();
             FrameLayout.LayoutParams miniParams = new FrameLayout.LayoutParams(wrap(), wrap(),
                     (barTop ? Gravity.TOP : Gravity.BOTTOM) | (barLeft ? Gravity.LEFT : Gravity.RIGHT));
@@ -266,6 +382,37 @@ public class MainActivity extends Activity implements Browser.Ui {
         return frame;
     }
 
+    /** The phone's controls while the car shows the page: the open toolbar, full screen. */
+    private View buildRemote() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(surface);
+
+        LinearLayout column = column();
+        TextView hint = text("Controlling your car screen", 13, muted);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(8), 0, 0);
+        column.addView(hint, new LinearLayout.LayoutParams(match(), wrap()));
+        popup = buildPopup();
+        column.addView(popup, new LinearLayout.LayoutParams(match(), 0, 1));
+        frame.addView(column, new FrameLayout.LayoutParams(match(), match()));
+
+        screenPage = column();
+        screenScroll = scroller(screenPage);
+        screenScroll.setClickable(true);
+        frame.addView(screenScroll, new FrameLayout.LayoutParams(match(), match()));
+        return frame;
+    }
+
+    /** Sizes the page whenever this is laid out. */
+    private FrameLayout fittingHolder() {
+        return new FrameLayout(this) {
+            @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                super.onLayout(changed, l, t, r, b);
+                browser.fit(r - l);
+            }
+        };
+    }
+
     private FrameLayout.LayoutParams beside(int side, int height, int gravity) {
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(match(), height, gravity);
         p.leftMargin = side;
@@ -274,18 +421,23 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     /** The floating buttons stood on end in a strip of their own. */
     private View buildSideBar() {
-        LinearLayout rail = column();
-        rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rail.setPadding(0, dp(8), 0, dp(8));
-        rail.setBackgroundColor(variant);
-        addButton(rail, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
-        addNav(rail, mini);
-        // What it opens here is the address bar and the tabs, so it shows the tabs icon.
-        sideToggle = addButton(rail, R.drawable.ic_tabs, "Tabs", v -> expand(!expanded));
+        LinearLayout bar = column();
+        bar.setGravity(Gravity.CENTER_HORIZONTAL);
+        bar.setPadding(0, dp(8), 0, dp(8));
+        bar.setBackgroundColor(night ? Color.BLACK : variant);
+        addButton(bar, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
+        addNav(bar, mini);
+        // What it opens here is the address bar and the tabs, so it shows a sliding panel.
+        sideToggle = addButton(bar, R.drawable.ic_panel, "Address and tabs", v -> expand(!expanded));
         // Settings sits apart, at the foot of the bar.
-        rail.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
-        addButton(rail, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
-        return rail;
+        bar.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+        addButton(bar, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
+        // At the largest sizes on a short screen the buttons do not all fit, so it scrolls.
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(bar);
+        return scroll;
     }
 
     private View buildMiniBar() {
@@ -319,8 +471,8 @@ public class MainActivity extends Activity implements Browser.Ui {
         // Takes the touch on its own padding too, so a swipe can start anywhere on it.
         bar.setClickable(true);
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
-        GradientDrawable shape = panel(surface, 26);
-        if (!glass) shape.setStroke(raw(1), outline);
+        Drawable shape = panel(surface, 26);
+        if (!glass && !tubes) ((GradientDrawable) shape).setStroke(raw(1), outline);
         bar.setBackground(shape);
         bar.setElevation(lift(6));
         addNav(bar, mini);
@@ -358,23 +510,24 @@ public class MainActivity extends Activity implements Browser.Ui {
         card.setPadding(dp(8), dp(6), dp(8), dp(8));
 
         // The side bar stays on screen with these, so only floating buttons need them repeated.
-        if (toolbar == FLOATING) {
+        if (!rail) {
             LinearLayout first = new LinearLayout(this);
             addNav(first, full);
             first.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-            addButton(first, R.drawable.ic_collapse, "Collapse toolbar", v -> expand(false));
+            if (!isRemote()) {
+                addButton(first, R.drawable.ic_collapse, "Collapse toolbar", v -> expand(false));
+            }
             card.addView(first, new LinearLayout.LayoutParams(match(), wrap()));
         }
 
         LinearLayout second = new LinearLayout(this);
         second.setGravity(Gravity.CENTER_VERTICAL);
         second.setPadding(0, dp(2), 0, 0);
-        if (toolbar == FLOATING) {
+        if (!rail) {
             addButton(second, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
         }
         second.addView(buildAddress(), new LinearLayout.LayoutParams(0, dp(42), 1));
-        addButton(second, R.drawable.ic_more, "Page options", this::showPageMenu);
-        if (toolbar == FLOATING) {
+        if (!rail) {
             addButton(second, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
         }
         card.addView(second, new LinearLayout.LayoutParams(match(), wrap()));
@@ -388,7 +541,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         ImageButton add = icon(R.drawable.ic_add, "New tab", v -> {
             if (openNewTab()) growNewCard(tabs);
         });
-        add.setBackground(panel(surface, 24));
+        add.setBackground(tubes ? tube(1, 24) : panel(surface, 24));
         add.setElevation(lift(6));
 
         // Capped, so that on a full-width screen the toolbar stays in its corner.
@@ -422,20 +575,6 @@ public class MainActivity extends Activity implements Browser.Ui {
         return all;
     }
 
-    private void showPageMenu(View anchor) {
-        hideKeyboard();
-        PopupMenu menu = new PopupMenu(this, anchor);
-        MenuItem desktop = menu.getMenu().add("Desktop site");
-        desktop.setCheckable(true);
-        desktop.setChecked(browser.tab().desktop);
-        desktop.setOnMenuItemClickListener(item -> {
-            expand(false);
-            browser.setDesktop(!browser.tab().desktop);
-            return true;
-        });
-        menu.show();
-    }
-
     private View floatingCard(View card, int radius) {
         card.setBackground(panel(surface, radius));
         card.setElevation(lift(6));
@@ -448,7 +587,6 @@ public class MainActivity extends Activity implements Browser.Ui {
     private View buildAddress() {
         LinearLayout pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(round(variant, 21));
 
         address = field("Search or type URL",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -477,6 +615,8 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** Grows the toolbar out of the floating buttons' corner, or shrinks it back. */
     private void expand(boolean open, boolean animate) {
         if (!open) hideKeyboard();
+        // The phone's remote is always open.
+        if (isRemote()) return;
         boolean moving = animate && expanded != open && root != null && root.isLaidOut();
         expanded = open;
         popup.animate().cancel();
@@ -534,6 +674,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     }
 
     private void updateBlur(boolean animate) {
+        if (isRemote()) return;
         float target = expanded || glass && screen != null ? dp(12) : 0;
         if (target == blurTarget && (animate || blurAnimator != null)) return;
         blurTarget = target;
@@ -677,10 +818,12 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     @Override public void onBrowserChanged() {
         Browser.Tab tab = browser.tab();
-        attachPage();
-
-        newTabScroll.setVisibility(tab.url.isEmpty() ? View.VISIBLE : View.GONE);
-        if (tab.url.isEmpty()) fillNewTabPage();
+        if (!isRemote()) {
+            if (started) attachPage();
+            webHolder.requestLayout();
+            newTabScroll.setVisibility(tab.url.isEmpty() ? View.VISIBLE : View.GONE);
+            if (tab.url.isEmpty()) fillNewTabPage();
+        }
 
         if (!address.hasFocus()) address.setText(tab.url);
         boolean saved = browser.isBookmarked(tab.url);
@@ -690,7 +833,7 @@ public class MainActivity extends Activity implements Browser.Ui {
 
         screenScroll.setVisibility(screen == null ? View.GONE : View.VISIBLE);
         // A glass page is see-through, and the side bar behind it would show through its title.
-        if (toolbar == SIDE_BAR) {
+        if (rail) {
             ((View) sideToggle.getParent()).setVisibility(
                     screen == null ? View.VISIBLE : View.INVISIBLE);
         }
@@ -706,8 +849,11 @@ public class MainActivity extends Activity implements Browser.Ui {
     @Override public void onProgress() {
         Browser.Tab tab = browser.tab();
         boolean loading = tab.web != null && tab.progress < 100;
-        progress.setProgress(tab.progress);
-        progress.setVisibility(loading ? View.VISIBLE : View.GONE);
+        // The phone's remote has no page, so no loading bar either.
+        if (progress != null) {
+            progress.setProgress(tab.progress);
+            progress.setVisibility(loading ? View.VISIBLE : View.GONE);
+        }
         for (Nav nav : new Nav[] {mini, full}) {
             // With the side bar, the toolbar has no navigation row of its own.
             if (nav.reload == null) continue;
@@ -725,9 +871,14 @@ public class MainActivity extends Activity implements Browser.Ui {
             Browser.Tab tab = browser.tabs.get(i);
             LinearLayout card = new LinearLayout(this);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(dp(12), 0, dp(6), 0);
-            GradientDrawable shape = panel(surface, 16);
-            if (index == browser.current) shape.setStroke(dp(2), accent);
+            card.setPadding(cardDp(12), 0, cardDp(8), 0);
+            Drawable shape = panel(surface, 16);
+            if (tubes) {
+                // The open tab's tube is twice as thick.
+                shape = tube(index, 16, index == browser.current);
+            } else if (index == browser.current) {
+                ((GradientDrawable) shape).setStroke(dp(2), accent);
+            }
             card.setBackground(shape);
             card.setElevation(lift(4));
             card.setOnClickListener(v -> {
@@ -737,33 +888,63 @@ public class MainActivity extends Activity implements Browser.Ui {
                 expand(false);
             });
 
-            Bitmap bitmap = tab.icon != null ? tab.icon : browser.iconFor(tab.url);
-            card.addView(siteIcon(bitmap), new LinearLayout.LayoutParams(dp(20), dp(20)));
+            // Laid out like a bookmark: large icon, name in bold, site underneath.
+            card.addView(tabBadge(tab, i), new LinearLayout.LayoutParams(cardDp(56), cardDp(56)));
 
-            TextView title = oneLine(tab.label(), 13, ink);
-            title.setPadding(dp(10), 0, dp(6), 0);
-            card.addView(title, new LinearLayout.LayoutParams(0, wrap(), 1));
+            LinearLayout info = column();
+            info.setPadding(cardDp(16), 0, cardDp(6), 0);
+            TextView title = cardText(tab.label(), 18, ink);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            info.addView(title);
+            info.addView(cardText(tab.url.isEmpty() ? "Search or type URL" : domain(tab.url),
+                    13, muted));
+            card.addView(info, new LinearLayout.LayoutParams(0, wrap(), 1));
 
             ImageButton close = icon(R.drawable.ic_close, "Close tab", v -> {
                 v.setEnabled(false);
                 dismissCard(card, tab);
             });
-            close.setPadding(dp(9), dp(9), dp(9), dp(9));
-            card.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            close.setPadding(cardDp(9), cardDp(9), cardDp(9), cardDp(9));
+            card.addView(close, new LinearLayout.LayoutParams(cardDp(38), cardDp(38)));
 
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(match(), dp(46));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(match(), dp(76));
             if (i < browser.tabs.size() - 1) p.bottomMargin = dp(8);
             tabList.addView(card, p);
         }
     }
 
-    private ImageView siteIcon(Bitmap bitmap) {
-        ImageView view = new ImageView(this);
-        if (bitmap != null) {
-            view.setImageBitmap(bitmap);
+    /** The tab's picture: its own icon, else as a bookmark would have it. */
+    private View tabBadge(Browser.Tab tab, int index) {
+        if (tab.icon == null && !tab.url.isEmpty()) {
+            return badge(new Web.Bookmark(tab.label(), tab.url), index, 56);
+        }
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(round(variant, 28));
+        ImageView image = new ImageView(this);
+        if (tab.icon != null) {
+            image.setImageBitmap(tab.icon);
         } else {
-            view.setImageResource(R.drawable.ic_page);
-            view.setImageTintList(ColorStateList.valueOf(muted));
+            image.setImageResource(R.drawable.ic_page);
+            image.setImageTintList(ColorStateList.valueOf(muted));
+        }
+        badge.addView(image, new FrameLayout.LayoutParams(cardDp(33), cardDp(33), Gravity.CENTER));
+        return badge;
+    }
+
+    /**
+     * Like dp(), for the pictures and buttons on cards. On a narrow screen they stop growing at
+     * the default size, or they would leave no room for the names beside them.
+     */
+    private int cardDp(int value) {
+        boolean narrow = getResources().getConfiguration().screenWidthDp < 600;
+        return raw(value) * (narrow ? Math.min(scale, DEFAULT_SIZE) : scale) / 100;
+    }
+
+    /** A single line that stops growing at Large on a narrow screen, so that it stays whole. */
+    private TextView cardText(String value, int sp, int colour) {
+        TextView view = oneLine(value, sp, colour);
+        if (getResources().getConfiguration().screenWidthDp < 600) {
+            view.setTextSize(sp * Math.min(scale, 140) / 100f);
         }
         return view;
     }
@@ -773,21 +954,22 @@ public class MainActivity extends Activity implements Browser.Ui {
         FrameLayout badge = new FrameLayout(this);
         Bitmap bitmap = browser.iconFor(bookmark.url);
         if (bitmap != null) {
-            badge.setBackground(round(variant, size / 2));
+            badge.setBackground(round(variant, size));
             ImageView image = new ImageView(this);
             image.setImageBitmap(bitmap);
             badge.addView(image, new FrameLayout.LayoutParams(
-                    dp(size * 3 / 5), dp(size * 3 / 5), Gravity.CENTER));
+                    cardDp(size * 3 / 5), cardDp(size * 3 / 5), Gravity.CENTER));
         } else {
             int[] colours = {RED, BLUE, GREEN, YELLOW};
-            badge.setBackground(round(colours[index % colours.length], size / 2));
+            badge.setBackground(round(colours[index % colours.length], size));
             String name = name(bookmark);
             TextView letter = text(name.substring(0, name.offsetByCodePoints(0, 1))
                     .toUpperCase(), size * 2 / 5, Color.WHITE);
             letter.setGravity(Gravity.CENTER);
             badge.addView(letter, new FrameLayout.LayoutParams(match(), match()));
         }
-        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        if (tubes) badge.setBackground(tube(index, size / 2));
+        badge.setLayoutParams(new LinearLayout.LayoutParams(cardDp(size), cardDp(size)));
         return badge;
     }
 
@@ -798,12 +980,13 @@ public class MainActivity extends Activity implements Browser.Ui {
         TextView title = text("AAExplorer", 28, ink);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(68), 0, dp(16));
+        if (tubes) title.setShadowLayer(dp(10), 0, 0, tubeColour(0));
         newTabPage.addView(title, new LinearLayout.LayoutParams(match(), wrap()));
 
         TextView search = text("Search or type URL", 14, muted);
         search.setGravity(Gravity.CENTER_VERTICAL);
         search.setPadding(dp(20), 0, dp(20), 0);
-        search.setBackground(round(variant, 24));
+        search.setBackground(box(variant, 24, 1));
         search.setOnClickListener(v -> {
             expand(true);
             address.requestFocus();
@@ -844,13 +1027,15 @@ public class MainActivity extends Activity implements Browser.Ui {
         screenPage.removeAllViews();
         // Glass lets the blurred page show through bookmarks; settings are always flat.
         boolean seeThrough = glass && !SETTINGS.equals(screen);
-        screenScroll.setBackgroundColor(seeThrough ? withAlpha(surface, 190) : surface);
-        screenPage.setPadding(dp(8), dp(8), dp(8), dp(8));
+        // The tube styles glow on black; settings keep the theme's own background.
+        int behind = tubes && night && !SETTINGS.equals(screen) ? Color.BLACK : surface;
+        screenScroll.setBackgroundColor(seeThrough ? withAlpha(behind, 190) : behind);
+        screenPage.setPadding(cardDp(8), cardDp(8), cardDp(8), cardDp(8));
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, dp(8));
         addButton(header, R.drawable.ic_back, "Close " + title, v -> closeScreen());
-        TextView heading = text(title, 20, ink);
+        TextView heading = cardText(title, 20, ink);
         heading.setPadding(dp(8), 0, 0, 0);
         header.addView(heading, new LinearLayout.LayoutParams(0, wrap(), 1));
         screenPage.addView(header, new LinearLayout.LayoutParams(match(), wrap()));
@@ -864,44 +1049,55 @@ public class MainActivity extends Activity implements Browser.Ui {
         int shift = Math.max(0, scrolled - dp(8));
         header.setTranslationY(shift);
         // Solid only while rows pass under it, so that it is no band across a glass page.
-        header.setBackgroundColor(shift > 0 ? surface : Color.TRANSPARENT);
+        int solid = tubes && night && !SETTINGS.equals(screen) ? Color.BLACK : surface;
+        header.setBackgroundColor(shift > 0 ? solid : Color.TRANSPARENT);
         header.setElevation(shift > 0 ? dp(3) : 0);
     }
 
     private void fillBookmarks() {
         LinearLayout header = screenHeader("Bookmarks");
-        header.addView(chip("+ Add", true, v -> editBookmark(null)),
-                new LinearLayout.LayoutParams(wrap(), dp(36)));
+        TextView add = chip("+ Add", true, v -> editBookmark(null));
+        if (getResources().getConfiguration().screenWidthDp < 600) {
+            add.setTextSize(13 * Math.min(scale, DEFAULT_SIZE) / 100f);
+        }
+        header.addView(add, new LinearLayout.LayoutParams(wrap(), cardDp(36)));
 
         for (int i = 0; i < browser.bookmarks.size(); i++) {
             Web.Bookmark bookmark = browser.bookmarks.get(i);
             LinearLayout card = new LinearLayout(this);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(dp(12), dp(10), dp(8), dp(10));
-            card.setBackground(panel(variant, 16));
+            card.setPadding(cardDp(12), cardDp(10), cardDp(8), cardDp(10));
+            card.setBackground(tubes ? tube(i, 16) : panel(variant, 16));
             card.setOnClickListener(v -> openBookmark(bookmark));
             card.addView(badge(bookmark, i, 56));
 
             LinearLayout info = column();
-            info.setPadding(dp(16), 0, dp(8), 0);
-            TextView name = oneLine(name(bookmark), 18, ink);
+            info.setPadding(cardDp(16), 0, cardDp(8), 0);
+            TextView name = cardText(name(bookmark), 18, ink);
             name.setTypeface(Typeface.DEFAULT_BOLD);
             info.addView(name);
-            info.addView(oneLine(domain(bookmark.url), 13, muted));
+            info.addView(cardText(domain(bookmark.url), 13, muted));
             card.addView(info, new LinearLayout.LayoutParams(0, wrap(), 1));
 
-            addButton(card, R.drawable.ic_edit, "Edit " + name(bookmark),
+            cardButton(card, R.drawable.ic_edit, "Edit " + name(bookmark),
                     v -> editBookmark(bookmark));
-            addButton(card, R.drawable.ic_delete, "Delete " + name(bookmark),
+            cardButton(card, R.drawable.ic_delete, "Delete " + name(bookmark),
                     v -> confirmDelete(bookmark));
 
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(match(), wrap());
-            p.setMargins(dp(4), dp(4), dp(4), dp(4));
+            p.setMargins(cardDp(4), cardDp(4), cardDp(4), cardDp(4));
             screenPage.addView(card, p);
         }
         if (browser.bookmarks.isEmpty()) {
             screenPage.addView(text("No bookmarks yet.", 14, muted));
         }
+    }
+
+    private void cardButton(LinearLayout card, int drawable, String description,
+            View.OnClickListener onClick) {
+        ImageButton button = icon(drawable, description, onClick);
+        button.setPadding(cardDp(9), cardDp(9), cardDp(9), cardDp(9));
+        card.addView(button, new LinearLayout.LayoutParams(cardDp(40), cardDp(40)));
     }
 
     /** The site's host name without "www.", or the address itself if it has none. */
@@ -952,45 +1148,49 @@ public class MainActivity extends Activity implements Browser.Ui {
             getSystemService(UiModeManager.class).setApplicationNightMode(THEMES[choice]);
             onBrowserChanged();
         });
+        int pageScale = 0;
+        for (int i = 0; i < Web.PAGE_SCALES.length; i++) {
+            if (Web.PAGE_SCALES[i] == prefs.getInt("scale", Web.PAGE_SCALES[0])) pageScale = i;
+        }
+        choiceRow("Page scale", Web.PAGE_SCALE_NAMES, pageScale, choice -> {
+            prefs.edit().putInt("scale", Web.PAGE_SCALES[choice]).apply();
+        });
         int size = 0;
         for (int i = 0; i < SIZES.length; i++) {
-            if (SIZES[i] == scale) size = i;
+            if (SIZES[i] == prefs.getInt("size", DEFAULT_SIZE)) size = i;
         }
         choiceRow("UI size", SIZE_NAMES, size, choice -> {
             prefs.edit().putInt("size", SIZES[choice]).apply();
-            recreate();
         });
-        choiceRow("Style", STYLE_NAMES, glass ? 1 : 0, choice -> {
-            prefs.edit().putInt("style", choice).apply();
-            recreate();
+        int style = 0;
+        for (int i = 0; i < STYLES.length; i++) {
+            if (STYLES[i] == prefs.getInt("style", 1)) style = i;
+        }
+        choiceRow("Style", STYLE_NAMES, style, choice -> {
+            prefs.edit().putInt("style", STYLES[choice]).apply();
         });
 
-        settingsHeading("Toolbar", true);
-        choiceRow("Layout", LAYOUT_NAMES, toolbar, choice -> {
-            prefs.edit().putInt("toolbar", choice).apply();
-            recreate();
+        settingsHeading("Controls", true);
+        choiceRow("Layout", LAYOUT_NAMES, toolbar == SIDE_BAR ? 0 : 1, choice -> {
+            prefs.edit().putInt("toolbar", choice == 0 ? SIDE_BAR : FLOATING).apply();
         });
         // The side bar stays put on the left, so these two only apply to floating buttons.
         if (toolbar == FLOATING) {
             choiceRow("Position", POSITION_NAMES, prefs.getInt("position", 0), choice -> {
                 prefs.edit().putInt("position", choice).apply();
-                recreate();
             });
             int hide = 0;
             for (int i = 0; i < HIDE_SECONDS.length; i++) {
                 if (HIDE_SECONDS[i] == hideSeconds) hide = i;
             }
             choiceRow("Hide after", HIDE_NAMES, hide, choice -> {
-                hideSeconds = HIDE_SECONDS[choice];
-                prefs.edit().putInt("hide", hideSeconds).apply();
-                onBrowserChanged();
+                prefs.edit().putInt("hide", HIDE_SECONDS[choice]).apply();
             });
         }
 
         settingsHeading("Privacy", true);
         settingsRow("Clear cache", "Cookies stay, so you stay signed in", v -> {
-            // One call empties the cache shared by every page.
-            browser.show().clearCache(true);
+            browser.clearCache();
             Toast.makeText(this, "Cache cleared. You stay signed in.", Toast.LENGTH_SHORT).show();
         });
     }
@@ -1059,12 +1259,12 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     private TextView chip(String label, boolean selected, View.OnClickListener onClick) {
         TextView chip = text(label, 13,
-                selected ? (night ? Color.rgb(32, 33, 36) : Color.WHITE) : ink);
+                selected && !tubes ? (night ? Color.rgb(32, 33, 36) : Color.WHITE) : ink);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(16), 0, dp(16), 0);
         GradientDrawable shape = round(selected ? accent : surface, 18);
         if (!selected) shape.setStroke(raw(1), outline);
-        chip.setBackground(shape);
+        chip.setBackground(tubes ? tube(2, 18) : shape);
         chip.setOnClickListener(onClick);
         return chip;
     }
@@ -1149,7 +1349,8 @@ public class MainActivity extends Activity implements Browser.Ui {
     }
 
     /** A card's background: solid when flat, a see-through sheen with a bright rim when glass. */
-    private GradientDrawable panel(int flat, int radiusDp) {
+    private Drawable panel(int flat, int radiusDp) {
+        if (tubes) return tube(0, radiusDp);
         if (!glass) return round(flat, radiusDp);
         int tone = night ? Color.rgb(48, 50, 56) : Color.WHITE;
         GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -1162,7 +1363,7 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     /** Shadows show through glass as a dirty patch, so glass lies flat. */
     private int lift(int value) {
-        return glass ? 0 : dp(value);
+        return glass || tubes ? 0 : dp(value);
     }
 
     /** Puts the current tab on screen, loading it the first time. */
@@ -1197,26 +1398,53 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     @Override protected void onStart() {
         super.onStart();
+        if (isFinishing()) return;
+        // Android Auto says when a car is plugged in or unplugged.
+        carListener = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (!isFinishing()) moveToOtherScreen();
+            }
+        };
+        registerReceiver(carListener, new IntentFilter(CarLink.CHANGED), RECEIVER_EXPORTED);
+        if (moveToOtherScreen() || isRemote()) return;
+        started = true;
         browser.setScreenOn(true);
+        onBrowserChanged();
         wake();
     }
 
     // Android Auto stops the screen when the car moves. The browser's pages are deliberately
     // left running so that sound carries on.
     @Override protected void onStop() {
-        browser.setScreenOn(false);
+        if (carListener != null) unregisterReceiver(carListener);
+        carListener = null;
+        started = false;
+        if (browser != null && !isRemote()) {
+            browser.setScreenOn(false);
+            browser.park();
+        }
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         if (miniBar != null) miniBar.removeCallbacks(hideMini);
-        browser.detach(this);
+        if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(settingsListener);
+        if (browser != null) {
+            if (isRemote()) browser.unwatch(this);
+            else browser.detach(this);
+        }
         super.onDestroy();
     }
 
+    /** Buttons that reach the window itself rather than the media session. */
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (!isRemote() && browser != null && browser.mediaKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override public void onBackPressed() {
-        WebView web = browser.tab().web;
-        if (browser.isFullscreen()) browser.exitFullscreen();
+        WebView web = isRemote() ? null : browser.tab().web;
+        if (!isRemote() && browser.isFullscreen()) browser.exitFullscreen();
         else if (screen != null) closeScreen();
         else if (expanded) expand(false);
         else if (web != null && web.canGoBack()) web.goBack();

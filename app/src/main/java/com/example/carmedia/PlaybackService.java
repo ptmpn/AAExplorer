@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
@@ -26,6 +27,12 @@ public class PlaybackService extends MediaBrowserService {
     private static PlaybackService running;
 
     private Browser browser;
+
+    /** Posts the card again; the phone only rereads the title and picture when it is. */
+    static void refresh() {
+        if (running == null) return;
+        running.getSystemService(NotificationManager.class).notify(1, running.notification());
+    }
 
     static void stop() {
         if (running == null) return;
@@ -52,7 +59,10 @@ public class PlaybackService extends MediaBrowserService {
         String title = now == null ? null : now.getString(MediaMetadata.METADATA_KEY_TITLE);
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Bitmap picture = now == null ? null
+                : now.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
         return new Notification.Builder(this, CHANNEL)
+                .setLargeIcon(picture)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title == null ? getString(R.string.app_name) : title)
                 .setContentIntent(open)

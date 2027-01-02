@@ -2,6 +2,7 @@ package com.example.carmedia;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -43,17 +44,43 @@ final class Web {
         return link.find() ? link.group() : toUrl(shared);
     }
 
-    /** The WebView's own user agent, reworded as the same browser on a desktop computer. */
-    static String desktopAgent(String mobile) {
-        return mobile.replaceFirst("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)")
-                .replace("Version/4.0 ", "")
-                .replace(" Mobile", "");
+    /**
+     * Page scale as a percentage, the default first. Lower lays the site out
+     * wider and draws it smaller.
+     */
+    static final int[] PAGE_SCALES = {80, 60, 100, 120};
+    static final String[] PAGE_SCALE_NAMES = {"0.8", "0.6", "1", "1.2"};
+
+    /**
+     * Has the page lay itself out {@code width} CSS pixels wide and shown at {@code scale}. The
+     * view itself is never scaled: a scaled WebView tells the site that less of it is visible than
+     * really is, and bars pinned to the bottom then float above an empty strip.
+     */
+    static String fitScript(int width, float scale) {
+        String s = String.format(Locale.US, "%.4f", scale);
+        String content = "width=" + width + ", initial-scale=" + s
+                + ", minimum-scale=" + s + ", maximum-scale=" + s;
+        return "(function(c){var h=document.head||document.documentElement;if(!h)return;"
+                + "var m=document.querySelector('meta[name=viewport]');"
+                + "if(!m){m=document.createElement('meta');m.name='viewport';h.appendChild(m);}"
+                + "if(m.getAttribute('content')!==c)m.setAttribute('content',c);})('" + content + "');"
+                + YOUTUBE;
     }
 
-    /** YouTube's phone address stays a phone page whatever the browser says it is. */
-    static String desktopAddress(String url) {
-        return url.replaceFirst("^https://m\\.youtube\\.com", "https://www.youtube.com");
-    }
+    /**
+     * YouTube's phone page pins a playing video to the top, and on a wide screen that video is
+     * taller than the screen, leaving the rest nowhere to scroll. This lets it scroll away with
+     * the page and keeps it no taller than what is visible. Full screen is left alone.
+     */
+    private static final String PAGE = "body:not([faux-fullscreen=\\\"true\\\"]) ";
+    private static final String YOUTUBE = "(function(){"
+            + "if(!/(^|\\.)youtube\\.com$/.test(location.hostname)||document.getElementById('aa-yt'))return;"
+            + "var s=document.createElement('style');s.id='aa-yt';s.textContent=\""
+            + PAGE + ".player-container.sticky-player{position:absolute!important}"
+            + PAGE + ".player-container .player-size," + PAGE + "ytm-watch .player-size"
+            + "{padding-bottom:min(56.25%,calc(100vh - 48px))!important}\";"
+            + "(document.head||document.documentElement).appendChild(s);"
+            + "dispatchEvent(new Event('resize'));})()";
 
     /** One bookmark per line: address, tab, title. */
     static String encode(List<Bookmark> bookmarks) {

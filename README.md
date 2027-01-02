@@ -114,3 +114,17 @@ Not tested: driving behaviour, Monomax, Netflix, HBO Max, any sign-in.
 - Google usually refuses Google sign-in inside an app's built-in browser.
 - A site whose player sits in an embedded frame from another domain may get no media card.
 - Android Auto shows the app full screen; it has no side pane beside the car's map.
+
+## Phone and car together
+
+While a car is connected, the phone app is a remote control: address bar, tabs, bookmarks
+and settings, with the page shown only on the car. Settings, Page scale (0.8 by default, or 0.6, 1, 1.2) sets how small pages are drawn.
+
+## Steering wheel buttons
+
+On a page: previous goes back, next goes forward, play/pause presses Enter. While sound is
+playing, a video is full screen or you have paused one: previous and next seek 10 seconds
+(hold to keep seeking) and play/pause pauses or resumes.
+
+Settings, Style also has Crayon and Neon: glowing borders, multicolour or purple and pink, on the
+toolbar, tabs, start page and bookmarks. Use the dark theme to have them on black.
