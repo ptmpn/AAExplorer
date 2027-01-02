@@ -182,15 +182,17 @@ final class Browser {
         webContext = new MutableContextWrapper(app);
         prefs = app.getSharedPreferences("browser", Context.MODE_PRIVATE);
         bookmarks = Web.decode(prefs.getString("bookmarks", DEFAULT_BOOKMARKS));
-        for (String url : prefs.getString("tabs", "").split("\n")) {
-            if (!url.isEmpty() && tabs.size() < MAX_TABS) {
-                Tab tab = new Tab();
-                tab.url = url.startsWith("http") ? url : "";
-                tabs.add(tab);
-            }
+        // Blank tabs, many of them left by pop-ups, are not brought back.
+        String saved = prefs.getString("tabs", "");
+        for (String url : Web.savedPages(saved)) {
+            if (tabs.size() >= MAX_TABS) break;
+            Tab tab = new Tab();
+            tab.url = url;
+            tabs.add(tab);
         }
         if (tabs.isEmpty()) tabs.add(new Tab());
-        current = Math.max(0, Math.min(prefs.getInt("current", 0), tabs.size() - 1));
+        current = Math.max(0, Math.min(Web.savedCurrent(saved, prefs.getInt("current", 0)),
+                tabs.size() - 1));
 
         session = new MediaSession(app, "CarMedia");
         session.setCallback(new MediaSession.Callback() {

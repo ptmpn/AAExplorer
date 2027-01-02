@@ -305,6 +305,8 @@ public class MainActivity extends Activity implements Browser.Ui {
         if (isFinishing() || moveToOtherScreen()) return;
         // A new density means the window went to another screen; everything is sized for the old.
         if (isNight(config) != night || config.densityDpi != densityDpi) recreate();
+        // A pane made wider or narrower takes a different number of bookmark cards across.
+        else if (newTabScroll != null && browser.tab().url.isEmpty()) fillNewTabPage();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -539,7 +541,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         tabs.addView(tabList);
 
         ImageButton add = icon(R.drawable.ic_add, "New tab", v -> {
-            if (openNewTab()) growNewCard(tabs);
+            if (openNewTab()) expand(false);
         });
         add.setBackground(tubes ? tube(1, 24) : panel(surface, 24));
         add.setElevation(lift(6));
@@ -754,34 +756,6 @@ public class MainActivity extends Activity implements Browser.Ui {
         return opened;
     }
 
-    /** The new card is last in the list: open it out from nothing and scroll to it. */
-    private void growNewCard(ScrollView tabs) {
-        View card = tabList.getChildAt(tabList.getChildCount() - 1);
-        ViewGroup.LayoutParams size = card.getLayoutParams();
-        int height = size.height;
-        size.height = 0;
-        card.setAlpha(0f);
-        movingCards++;
-        ValueAnimator grow = ValueAnimator.ofFloat(0f, 1f);
-        grow.setDuration(MOTION_MS);
-        grow.setInterpolator(new DecelerateInterpolator());
-        grow.addUpdateListener(a -> {
-            float done = (float) a.getAnimatedValue();
-            size.height = Math.round(height * done);
-            card.setLayoutParams(size);
-            card.setAlpha(done);
-            tabs.scrollTo(0, tabList.getHeight());
-        });
-        grow.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                movingCards--;
-                fillTabs();
-                tabs.post(() -> tabs.fullScroll(View.FOCUS_DOWN));
-            }
-        });
-        grow.start();
-    }
-
     /** Slides the card out sideways, closes the gap, then closes the tab. */
     private void dismissCard(View card, Browser.Tab tab) {
         LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) card.getLayoutParams();
@@ -976,12 +950,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     private void fillNewTabPage() {
         newTabPage.removeAllViews();
         newTabPage.setGravity(Gravity.CENTER_HORIZONTAL);
-
-        TextView title = text("AAExplorer", 28, ink);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(68), 0, dp(16));
-        if (tubes) title.setShadowLayer(dp(10), 0, 0, tubeColour(0));
-        newTabPage.addView(title, new LinearLayout.LayoutParams(match(), wrap()));
+        newTabPage.setPadding(cardDp(8), 0, cardDp(8), cardDp(8));
 
         TextView search = text("Search or type URL", 14, muted);
         search.setGravity(Gravity.CENTER_VERTICAL);
@@ -993,26 +962,46 @@ public class MainActivity extends Activity implements Browser.Ui {
             getSystemService(InputMethodManager.class).showSoftInput(address, 0);
         });
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(match(), dp(48));
-        searchParams.setMargins(dp(32), 0, dp(32), dp(16));
+        // Clear of the floating buttons, where there are any.
+        searchParams.setMargins(dp(24), dp(rail ? 16 : 68), dp(24), dp(12));
         newTabPage.addView(search, searchParams);
 
+        // As many big cards across as fit: two on a phone or a narrow pane, up to four.
+        int width = Math.round(getResources().getConfiguration().screenWidthDp
+                * getResources().getDisplayMetrics().density);
+        int columns = Math.max(2, Math.min(4, width / dp(180)));
         LinearLayout row = null;
         for (int i = 0; i < browser.bookmarks.size(); i++) {
             Web.Bookmark bookmark = browser.bookmarks.get(i);
-            if (i % 4 == 0) {
+            if (i % columns == 0) {
                 row = new LinearLayout(this);
-                newTabPage.addView(row, new LinearLayout.LayoutParams(wrap(), wrap()));
+                newTabPage.addView(row, new LinearLayout.LayoutParams(match(), wrap()));
             }
-            LinearLayout tile = column();
-            tile.setGravity(Gravity.CENTER_HORIZONTAL);
-            tile.setPadding(0, dp(8), 0, dp(8));
-            tile.setOnClickListener(v -> openBookmark(bookmark));
-            tile.addView(badge(bookmark, i, 48));
-            TextView label = oneLine(name(bookmark), 12, ink);
+            LinearLayout card = column();
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(cardDp(8), cardDp(16), cardDp(8), cardDp(14));
+            card.setBackground(tubes ? tube(i, 16) : panel(variant, 16));
+            card.setOnClickListener(v -> openBookmark(bookmark));
+            card.addView(badge(bookmark, i, 72));
+
+            TextView label = cardText(name(bookmark), 18, ink);
+            label.setTypeface(Typeface.DEFAULT_BOLD);
             label.setGravity(Gravity.CENTER);
-            label.setPadding(dp(4), dp(6), dp(4), 0);
-            tile.addView(label, new LinearLayout.LayoutParams(match(), wrap()));
-            row.addView(tile, new LinearLayout.LayoutParams(dp(88), wrap()));
+            label.setPadding(0, cardDp(10), 0, 0);
+            card.addView(label, new LinearLayout.LayoutParams(match(), wrap()));
+            TextView site = cardText(domain(bookmark.url), 13, muted);
+            site.setGravity(Gravity.CENTER);
+            card.addView(site, new LinearLayout.LayoutParams(match(), wrap()));
+
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, wrap(), 1);
+            p.setMargins(cardDp(6), cardDp(6), cardDp(6), cardDp(6));
+            row.addView(card, p);
+        }
+        // Keeps the cards of a short last row the same width as the rest.
+        for (int i = browser.bookmarks.size(); i % columns != 0; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 0, 1);
+            p.setMargins(cardDp(6), 0, cardDp(6), 0);
+            row.addView(new View(this), p);
         }
     }
 

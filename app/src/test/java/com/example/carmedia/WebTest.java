@@ -31,6 +31,17 @@ public class WebTest {
         assertEquals(0, Web.decode("").size());
     }
 
+    @Test public void blankTabsAreNotBroughtBack() {
+        String saved = "-\nhttps://a.example/\n-\nhttps://b.example/\n-\n";
+        assertEquals(Arrays.asList("https://a.example/", "https://b.example/"),
+                Web.savedPages(saved));
+        assertEquals(0, Web.savedCurrent(saved, 0));
+        assertEquals(0, Web.savedCurrent(saved, 2));
+        assertEquals(1, Web.savedCurrent(saved, 3));
+        assertEquals(1, Web.savedCurrent(saved, 4));
+        assertEquals(0, Web.savedPages("-\n-\n").size());
+    }
+
     @Test public void sharedTextOpensItsLink() {
         assertEquals("https://youtu.be/abc?t=5",
                 Web.fromShare("A video title https://youtu.be/abc?t=5"));

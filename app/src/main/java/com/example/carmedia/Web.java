@@ -91,6 +91,23 @@ final class Web {
         return out.toString();
     }
 
+    /** The pages among the saved tabs, one address a line; blank tabs are left out. */
+    static List<String> savedPages(String stored) {
+        List<String> out = new ArrayList<>();
+        for (String line : stored.split("\n")) if (line.startsWith("http")) out.add(line);
+        return out;
+    }
+
+    /** Where the tab that was open lands among those pages: itself, else the one before it. */
+    static int savedCurrent(String stored, int current) {
+        String[] lines = stored.split("\n");
+        int pages = 0;
+        for (int i = 0; i <= current && i < lines.length; i++) {
+            if (lines[i].startsWith("http")) pages++;
+        }
+        return Math.max(0, pages - 1);
+    }
+
     static List<Bookmark> decode(String stored) {
         List<Bookmark> out = new ArrayList<>();
         for (String line : stored.split("\n")) {
