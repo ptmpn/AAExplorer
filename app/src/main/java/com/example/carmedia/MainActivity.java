@@ -16,6 +16,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
@@ -44,6 +45,7 @@ import android.widget.RadioGroup;
 import android.widget.RadioButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -83,6 +85,13 @@ public class MainActivity extends Activity implements Browser.Ui {
     private static final String[] POSITION_NAMES = {
             "Top left", "Top right", "Bottom left", "Bottom right"};
     private static final String[] LAYOUT_NAMES = {"Sidebar", "Floating"};
+    /** Where the bar of tabs sits beside the page; the numbers are as stored. */
+    private static final String[] STRIP_NAMES = {"Hidden", "Top", "Left", "Right", "Bottom"};
+    private static final int STRIP_HIDDEN = 0;
+    private static final int STRIP_TOP = 1;
+    private static final int STRIP_LEFT = 2;
+    private static final int STRIP_RIGHT = 3;
+    private static final int STRIP_BOTTOM = 4;
     private static final int FLOATING = 0;
     private static final int SIDE_BAR = 1;
     private static final int[] HIDE_SECONDS = {0, 1, 5, 10, 15, 20};
@@ -116,6 +125,12 @@ public class MainActivity extends Activity implements Browser.Ui {
     private FrameLayout root;
     /** The toolbar is a side bar on this screen. */
     private boolean rail;
+    private int stripAt;
+    /** The tabs in the bar, or null when there is no bar. */
+    private LinearLayout stripList;
+    /** The room the bars take on each side of the page. */
+    private final Rect insets = new Rect();
+    private Browser.Tab stripShown;
     private int densityDpi;
     /** Between onStart and onStop; a stopped screen must not take the page back. */
     private boolean started;
@@ -174,6 +189,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         barLeft = position % 2 == 0;
         toolbar = Math.min(prefs.getInt("toolbar", SIDE_BAR), SIDE_BAR);
         rail = toolbar == SIDE_BAR && !isRemote();
+        stripAt = isRemote() ? STRIP_HIDDEN : prefs.getInt("strip", STRIP_HIDDEN);
         if (rail || isRemote()) barTop = barLeft = true;
         hideSeconds = prefs.getInt("hide", 0);
         glass = prefs.getInt("style", 1) == 1;
@@ -232,7 +248,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** Settings can be changed from the phone while the car shows the page. */
     private void onSettingChanged(String key) {
         if ("size".equals(key) || "theme".equals(key) || "style".equals(key) || "toolbar".equals(key)
-                || "position".equals(key)) {
+                || "position".equals(key) || "strip".equals(key) || "restart".equals(key)) {
             recreate();
         } else if ("scale".equals(key)) {
             // Lays the page out again, without reloading it.
@@ -337,24 +353,47 @@ public class MainActivity extends Activity implements Browser.Ui {
         int side = 0;
         if (rail) side = dp(56);
 
+        // So does a bar of tabs, on whichever edge it has.
+        insets.set(side, 0, 0, 0);
+        int across = dp(48);
+        int down = dp(52);
+        if (stripAt == STRIP_TOP) insets.top = across;
+        else if (stripAt == STRIP_BOTTOM) insets.bottom = across;
+        else if (stripAt == STRIP_LEFT) insets.left += down;
+        else if (stripAt == STRIP_RIGHT) insets.right = down;
+
         webHolder = fittingHolder();
-        frame.addView(webHolder, beside(side, match(), Gravity.TOP));
+        frame.addView(webHolder, inPage(match()));
 
         newTabPage = column();
         newTabScroll = scroller(newTabPage);
         if (tubes && night) newTabScroll.setBackgroundColor(Color.BLACK);
-        frame.addView(newTabScroll, beside(side, match(), Gravity.TOP));
+        frame.addView(newTabScroll, inPage(match()));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(accent));
-        frame.addView(progress, beside(side, dp(3), Gravity.TOP));
+        frame.addView(progress, inPage(dp(3)));
+
+        stripList = null;
+        if (stripAt == STRIP_TOP || stripAt == STRIP_BOTTOM) {
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(match(), across,
+                    stripAt == STRIP_TOP ? Gravity.TOP : Gravity.BOTTOM);
+            p.leftMargin = side;
+            frame.addView(buildStrip(false), p);
+        } else if (stripAt == STRIP_LEFT || stripAt == STRIP_RIGHT) {
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(down, match(),
+                    stripAt == STRIP_LEFT ? Gravity.LEFT : Gravity.RIGHT);
+            if (stripAt == STRIP_LEFT) p.leftMargin = side;
+            frame.addView(buildStrip(true), p);
+        }
 
         miniBar = null;
         if (!rail) {
             miniBar = buildMiniBar();
             FrameLayout.LayoutParams miniParams = new FrameLayout.LayoutParams(wrap(), wrap(),
                     (barTop ? Gravity.TOP : Gravity.BOTTOM) | (barLeft ? Gravity.LEFT : Gravity.RIGHT));
-            miniParams.setMargins(dp(8), dp(8), dp(8), dp(8));
+            miniParams.setMargins(dp(8) + insets.left, dp(8) + insets.top,
+                    dp(8) + insets.right, dp(8) + insets.bottom);
             frame.addView(miniBar, miniParams);
         } else {
             frame.addView(buildSideBar(), new FrameLayout.LayoutParams(side, match(), Gravity.LEFT));
@@ -365,12 +404,12 @@ public class MainActivity extends Activity implements Browser.Ui {
         scrim.setBackgroundColor(Color.argb(glass ? 30 : 50, 0, 0, 0));
         scrim.setOnClickListener(v -> expand(false));
         // Starts beside the side bar, so that its buttons stay usable while the toolbar is open.
-        frame.addView(scrim, beside(side, match(), Gravity.TOP));
+        frame.addView(scrim, inPage(match()));
 
         popup = buildPopup();
         FrameLayout.LayoutParams popupParams = new FrameLayout.LayoutParams(match(), wrap(),
                 (barTop ? Gravity.TOP : Gravity.BOTTOM) | (barLeft ? Gravity.LEFT : Gravity.RIGHT));
-        popupParams.leftMargin = side;
+        popupParams.setMargins(insets.left, insets.top, insets.right, insets.bottom);
         frame.addView(popup, popupParams);
 
         screenPage = column();
@@ -415,10 +454,76 @@ public class MainActivity extends Activity implements Browser.Ui {
         };
     }
 
-    private FrameLayout.LayoutParams beside(int side, int height, int gravity) {
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(match(), height, gravity);
-        p.leftMargin = side;
+    /** Lays a view over the page's own area, clear of the bars. */
+    private FrameLayout.LayoutParams inPage(int height) {
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(match(), height, Gravity.TOP);
+        p.setMargins(insets.left, insets.top, insets.right, insets.bottom);
         return p;
+    }
+
+    /** Tabs that stay on screen: icon and name in a row, or icons alone down a side. */
+    private View buildStrip(boolean vertical) {
+        stripShown = null;
+        stripList = new LinearLayout(this);
+        stripList.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        stripList.setGravity(vertical ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
+        stripList.setPadding(dp(4), dp(4), dp(4), dp(4));
+        FrameLayout scroll = vertical ? new ScrollView(this) : new HorizontalScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setBackgroundColor(night ? Color.BLACK : variant);
+        scroll.addView(stripList, new FrameLayout.LayoutParams(
+                vertical ? match() : wrap(), vertical ? wrap() : match()));
+        return scroll;
+    }
+
+    private void fillStrip() {
+        if (stripList == null) return;
+        stripList.removeAllViews();
+        boolean vertical = stripList.getOrientation() == LinearLayout.VERTICAL;
+        for (int i = 0; i < browser.tabs.size(); i++) {
+            Browser.Tab tab = browser.tabs.get(i);
+            boolean open = i == browser.current;
+            String name = tab.url.isEmpty() ? "New tab" : tab.label();
+            LinearLayout chip = new LinearLayout(this);
+            chip.setGravity(Gravity.CENTER);
+            GradientDrawable shape = round(open ? surface : Color.TRANSPARENT, 12);
+            if (open) shape.setStroke(dp(2), accent);
+            chip.setBackground(tubes ? tube(i, 12, open) : shape);
+            chip.setContentDescription(name);
+            chip.setOnClickListener(v -> {
+                int now = browser.tabs.indexOf(tab);
+                if (now < 0) return;
+                expand(false);
+                browser.select(now);
+            });
+            chip.addView(tabBadge(tab, i, 28),
+                    new LinearLayout.LayoutParams(cardDp(28), cardDp(28)));
+            LinearLayout.LayoutParams p;
+            if (vertical) {
+                p = new LinearLayout.LayoutParams(match(), dp(44));
+                p.bottomMargin = dp(4);
+            } else {
+                TextView label = cardText(name, 14, ink);
+                label.setMaxWidth(dp(120));
+                label.setPadding(dp(8), 0, 0, 0);
+                chip.addView(label, new LinearLayout.LayoutParams(wrap(), wrap()));
+                chip.setPadding(dp(8), 0, dp(12), 0);
+                p = new LinearLayout.LayoutParams(wrap(), match());
+                p.rightMargin = dp(4);
+            }
+            stripList.addView(chip, p);
+            // Brings a newly chosen tab into view, without undoing the user's own scrolling.
+            if (open && tab != stripShown) {
+                stripShown = tab;
+                chip.post(() -> chip.requestRectangleOnScreen(
+                        new Rect(0, 0, chip.getWidth(), chip.getHeight()), true));
+            }
+        }
+        ImageButton add = icon(R.drawable.ic_add, "New tab", v -> {
+            if (openNewTab()) expand(false);
+        });
+        stripList.addView(add, new LinearLayout.LayoutParams(dp(40), dp(40)));
     }
 
     /** The floating buttons stood on end in a strip of their own. */
@@ -731,7 +836,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     private void slideMiniAway() {
         if (miniBar == null || expanded || screen != null) return;
         miniHidden = true;
-        float away = miniBar.getHeight() + dp(8) + raw(12);
+        float away = miniBar.getHeight() + dp(8) + raw(12) + (barTop ? insets.top : insets.bottom);
         miniBar.animate().cancel();
         miniBar.animate().translationY(barTop ? -away : away).setDuration(MOTION_MS)
                 .withEndAction(() -> miniBar.setVisibility(View.INVISIBLE)).start();
@@ -804,6 +909,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         star.setImageResource(saved ? R.drawable.ic_star_filled : R.drawable.ic_star);
         star.setImageTintList(saved ? null : ColorStateList.valueOf(ink));
         fillTabs();
+        fillStrip();
 
         screenScroll.setVisibility(screen == null ? View.GONE : View.VISIBLE);
         // A glass page is see-through, and the side bar behind it would show through its title.
@@ -863,7 +969,7 @@ public class MainActivity extends Activity implements Browser.Ui {
             });
 
             // Laid out like a bookmark: large icon, name in bold, site underneath.
-            card.addView(tabBadge(tab, i), new LinearLayout.LayoutParams(cardDp(56), cardDp(56)));
+            card.addView(tabBadge(tab, i, 56), new LinearLayout.LayoutParams(cardDp(56), cardDp(56)));
 
             LinearLayout info = column();
             info.setPadding(cardDp(16), 0, cardDp(6), 0);
@@ -888,12 +994,12 @@ public class MainActivity extends Activity implements Browser.Ui {
     }
 
     /** The tab's picture: its own icon, else as a bookmark would have it. */
-    private View tabBadge(Browser.Tab tab, int index) {
+    private View tabBadge(Browser.Tab tab, int index, int size) {
         if (tab.icon == null && !tab.url.isEmpty()) {
-            return badge(new Web.Bookmark(tab.label(), tab.url), index, 56);
+            return badge(new Web.Bookmark(tab.label(), tab.url), index, size);
         }
         FrameLayout badge = new FrameLayout(this);
-        badge.setBackground(round(variant, 28));
+        badge.setBackground(round(variant, size / 2));
         ImageView image = new ImageView(this);
         if (tab.icon != null) {
             image.setImageBitmap(tab.icon);
@@ -901,7 +1007,8 @@ public class MainActivity extends Activity implements Browser.Ui {
             image.setImageResource(R.drawable.ic_page);
             image.setImageTintList(ColorStateList.valueOf(muted));
         }
-        badge.addView(image, new FrameLayout.LayoutParams(cardDp(33), cardDp(33), Gravity.CENTER));
+        badge.addView(image, new FrameLayout.LayoutParams(cardDp(size * 3 / 5), cardDp(size * 3 / 5),
+                Gravity.CENTER));
         return badge;
     }
 
@@ -1160,6 +1267,9 @@ public class MainActivity extends Activity implements Browser.Ui {
         });
 
         settingsHeading("Controls", true);
+        choiceRow("Tabs", STRIP_NAMES, prefs.getInt("strip", STRIP_HIDDEN), choice -> {
+            prefs.edit().putInt("strip", choice).apply();
+        });
         choiceRow("Layout", LAYOUT_NAMES, toolbar == SIDE_BAR ? 0 : 1, choice -> {
             prefs.edit().putInt("toolbar", choice == 0 ? SIDE_BAR : FLOATING).apply();
         });
@@ -1176,6 +1286,14 @@ public class MainActivity extends Activity implements Browser.Ui {
                 prefs.edit().putInt("hide", HIDE_SECONDS[choice]).apply();
             });
         }
+
+        settingsHeading("Browser", true);
+        settingsRow("Restart browser", "Reloads the pages to fit the screen again", v -> {
+            browser.restart();
+            screen = null;
+            // A new number tells every screen, the car's too, to build itself again.
+            prefs.edit().putInt("restart", prefs.getInt("restart", 0) + 1).apply();
+        });
 
         settingsHeading("Privacy", true);
         settingsRow("Clear cache", "Cookies stay, so you stay signed in", v -> {

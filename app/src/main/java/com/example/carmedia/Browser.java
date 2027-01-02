@@ -529,6 +529,22 @@ final class Browser {
         callback.onCustomViewHidden();
     }
 
+    /**
+     * Throws away every loaded page, so each is built again to fit the screen as it is now.
+     * Tabs, bookmarks and cookies stay. The screens must be rebuilt afterwards.
+     */
+    void restart() {
+        exitFullscreen();
+        stopPlayback();
+        for (Tab tab : tabs) {
+            if (tab.web == null) continue;
+            removeFromParent(tab.web);
+            tab.web.destroy();
+            tab.web = null;
+            tab.progress = 100;
+        }
+    }
+
     void stopPlayback() {
         run(PAUSE);
         unpark();

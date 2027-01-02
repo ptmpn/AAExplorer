@@ -128,3 +128,9 @@ playing, a video is full screen or you have paused one: previous and next seek 1
 
 Settings, Style also has Crayon and Neon: glowing borders, multicolour or purple and pink, on the
 toolbar, tabs, start page and bookmarks. Use the dark theme to have them on black.
+
+Settings, Tabs puts a bar of tabs on the top, left, right or bottom of the page (hidden by
+default). It is hidden during full-screen video.
+
+Settings, Restart browser reloads the pages if one no longer fits the screen. Tabs, bookmarks
+and sign-ins stay; playback stops.
