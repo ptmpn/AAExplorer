@@ -109,6 +109,18 @@ final class Web {
         return Math.max(0, pages - 1);
     }
 
+    /** The WebView's own user agent, reworded as the same browser on a desktop computer. */
+    static String desktopAgent(String mobile) {
+        return mobile.replaceFirst("\\(Linux; Android[^)]*\\)", "(X11; Linux x86_64)")
+                .replace("Version/4.0 ", "")
+                .replace(" Mobile", "");
+    }
+
+    /** YouTube's phone address stays a phone page whatever the browser says it is. */
+    static String desktopAddress(String url) {
+        return url.replaceFirst("^https://m\\.youtube\\.com", "https://www.youtube.com");
+    }
+
     static List<Bookmark> decode(String stored) {
         List<Bookmark> out = new ArrayList<>();
         for (String line : stored.split("\n")) {

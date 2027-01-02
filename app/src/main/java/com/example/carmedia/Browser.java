@@ -331,9 +331,18 @@ final class Browser {
         if (tab.web == null) {
             tab.web = newWebView(tab);
             boolean restored = history != null && tab.web.restoreState(history) != null;
-            if (!restored && !tab.url.isEmpty()) tab.web.loadUrl(tab.url);
+            if (!restored && !tab.url.isEmpty()) load(tab.web, tab.url);
         }
         return tab.web;
+    }
+
+    /** Whether sites are asked for the pages they give a computer, as they are unless changed. */
+    private boolean desktop() {
+        return app.getSharedPreferences("ui", Context.MODE_PRIVATE).getInt("agent", 0) == 0;
+    }
+
+    private void load(WebView web, String url) {
+        web.loadUrl(desktop() ? Web.desktopAddress(url) : url);
     }
 
     private int dpi() {
@@ -376,7 +385,7 @@ final class Browser {
         tab().title = "";
         tab().icon = null;
         // With no screen to show it on, a new page waits until there is one.
-        if (tab().web != null) tab().web.loadUrl(url);
+        if (tab().web != null) load(tab().web, url);
         else if (ui != null) show();
         changed();
     }
@@ -393,7 +402,7 @@ final class Browser {
         tab.url = url;
         tab.title = "";
         tab.icon = null;
-        if (tab.web != null) tab.web.loadUrl(url);
+        if (tab.web != null) load(tab.web, url);
         if (ui != null) ui.onShared();
         if (remote != null) remote.onShared();
         changed();
@@ -804,6 +813,9 @@ final class Browser {
         // Honour the page's viewport, as Chrome on a phone does: responsive pages start at 1x.
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
+        if (desktop()) {
+            s.setUserAgentString(Web.desktopAgent(WebSettings.getDefaultUserAgent(app)));
+        }
         tab.dpi = dpi();
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {

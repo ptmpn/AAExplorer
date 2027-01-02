@@ -134,3 +134,5 @@ default). It is hidden during full-screen video.
 
 Settings, Restart browser reloads the pages if one no longer fits the screen. Tabs, bookmarks
 and sign-ins stay; playback stops.
+
+Settings, User agent asks sites for their Desktop (default) or Mobile pages.

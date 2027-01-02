@@ -85,6 +85,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     private static final String[] POSITION_NAMES = {
             "Top left", "Top right", "Bottom left", "Bottom right"};
     private static final String[] LAYOUT_NAMES = {"Sidebar", "Floating"};
+    private static final String[] AGENT_NAMES = {"Desktop", "Mobile"};
     /** Where the bar of tabs sits beside the page; the numbers are as stored. */
     private static final String[] STRIP_NAMES = {"Hidden", "Top", "Left", "Right", "Bottom"};
     private static final int STRIP_HIDDEN = 0;
@@ -248,7 +249,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** Settings can be changed from the phone while the car shows the page. */
     private void onSettingChanged(String key) {
         if ("size".equals(key) || "theme".equals(key) || "style".equals(key) || "toolbar".equals(key)
-                || "position".equals(key) || "strip".equals(key) || "restart".equals(key)) {
+                || "position".equals(key) || "strip".equals(key) || "restart".equals(key) || "agent".equals(key)) {
             recreate();
         } else if ("scale".equals(key)) {
             // Lays the page out again, without reloading it.
@@ -1288,6 +1289,11 @@ public class MainActivity extends Activity implements Browser.Ui {
         }
 
         settingsHeading("Browser", true);
+        int agent = prefs.getInt("agent", 0);
+        choiceRow("User agent", AGENT_NAMES, agent, choice -> {
+            browser.restart();
+            prefs.edit().putInt("agent", choice).apply();
+        });
         settingsRow("Restart browser", "Reloads the pages to fit the screen again", v -> {
             browser.restart();
             screen = null;
