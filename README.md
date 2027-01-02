@@ -7,9 +7,10 @@ with a Hyundai Ioniq 5 N Line. Personal use only.
 - Floating buttons at top left: back, forward, refresh, expand. Expand opens the full toolbar with
   bookmarks, address bar and settings, and below it each tab as its own card, one per line (up to
   8), with a round + button. The page behind is blurred.
-- Toolbar layout: floating buttons, or a side bar (back, forward, refresh, expand on the left).
+- Toolbar layout: floating buttons (default), or a side bar on the left.
   Position, hide timer and swipe apply to floating only.
-- Bookmarks screen: cards with site icon and name; add, edit, delete.
+- Home and new tab page: a search box and big bookmark cards with a delete button each; the
+  last card adds a bookmark. Home turns the open tab into this page.
 - Settings, laid out like Chrome's (a list with pop-up choices): UI size, theme (auto, light, dark), style (flat or glassy), toolbar position (four
   corners), hide toolbar after (1s to 20s, or never), clear cache (keeps sign-ins).
 - Expanding, collapsing, adding and closing tabs are animated. A hidden toolbar slides back on any
@@ -129,10 +130,13 @@ playing, a video is full screen or you have paused one: previous and next seek 1
 Settings, Style also has Crayon and Neon: glowing borders, multicolour or purple and pink, on the
 toolbar, tabs, start page and bookmarks. Use the dark theme to have them on black.
 
-Settings, Tabs puts a bar of tabs on the top, left, right or bottom of the page (hidden by
-default). It is hidden during full-screen video.
+Settings, Tabs position puts a bar of tabs on the top, left, right or bottom of the page (left by
+default; it can be hidden). It is hidden during full-screen video.
 
 Settings, Restart browser reloads the pages if one no longer fits the screen. Tabs, bookmarks
 and sign-ins stay; playback stops.
 
 Settings, User agent asks sites for their Desktop (default) or Mobile pages.
+
+With a tab bar, neither layout has a panel button (floating buttons gain Home and Settings): the address bar and star are at the left of a
+top or bottom bar, and in the open tab's popover on a left or right bar.

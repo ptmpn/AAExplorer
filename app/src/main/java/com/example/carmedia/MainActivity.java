@@ -49,6 +49,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -80,23 +81,28 @@ public class MainActivity extends Activity implements Browser.Ui {
             glow(blend(BLUE, RED, 0.45f), 0.75f), glow(blend(BLUE, RED, 0.6f), 0.55f)};
     /** How long every transition takes. */
     private static final int MOTION_MS = 300;
-    private static final String BOOKMARKS = "bookmarks";
+    private static final String HOME = "home";
     private static final String SETTINGS = "settings";
     private static final String[] POSITION_NAMES = {
             "Top left", "Top right", "Bottom left", "Bottom right"};
-    private static final String[] LAYOUT_NAMES = {"Sidebar", "Floating"};
+    private static final String[] LAYOUT_NAMES = {"Floating bar", "Sidebar"};
     private static final String[] AGENT_NAMES = {"Desktop", "Mobile"};
     /** Where the bar of tabs sits beside the page; the numbers are as stored. */
-    private static final String[] STRIP_NAMES = {"Hidden", "Top", "Left", "Right", "Bottom"};
+    private static final String[] STRIP_NAMES = {"Left", "Hidden", "Top", "Right", "Bottom"};
     private static final int STRIP_HIDDEN = 0;
     private static final int STRIP_TOP = 1;
     private static final int STRIP_LEFT = 2;
     private static final int STRIP_RIGHT = 3;
     private static final int STRIP_BOTTOM = 4;
+    /** The stored numbers in the order of STRIP_NAMES, the default first. */
+    private static final int[] STRIPS =
+            {STRIP_LEFT, STRIP_HIDDEN, STRIP_TOP, STRIP_RIGHT, STRIP_BOTTOM};
     private static final int FLOATING = 0;
     private static final int SIDE_BAR = 1;
     private static final int[] HIDE_SECONDS = {0, 1, 5, 10, 15, 20};
-    private static final String[] HIDE_NAMES = {"Never", "1s", "5s", "10s", "15s", "20s"};
+    private static final String[] HIDE_NAMES = {
+            "Never", "After 1 second", "After 5 seconds", "After 10 seconds", "After 15 seconds",
+            "After 20 seconds"};
     private static final String[] STYLE_NAMES = {"Glass", "Flat", "Crayon", "Neon"};
     /** What is stored for each name, in the same order. */
     private static final int[] STYLES = {1, 0, 2, 3};
@@ -132,6 +138,9 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** The room the bars take on each side of the page. */
     private final Rect insets = new Rect();
     private Browser.Tab stripShown;
+    /** "Close tab" beside a side bar's open tab, and the tab it would close. */
+    private PopupWindow closePopup;
+    private Browser.Tab closing;
     private int densityDpi;
     /** Between onStart and onStop; a stopped screen must not take the page back. */
     private boolean started;
@@ -151,6 +160,11 @@ public class MainActivity extends Activity implements Browser.Ui {
     private final Nav full = new Nav();
     private EditText address;
     private ImageButton star;
+    /** The address bar of the tab bar, or of a side bar's popover; null when neither shows. */
+    private EditText barAddress;
+    private ImageButton barStar;
+    /** The open tab in the bar of tabs. */
+    private View openChip;
     private LinearLayout tabList;
     private ScrollView screenScroll;
     private LinearLayout screenPage;
@@ -188,9 +202,9 @@ public class MainActivity extends Activity implements Browser.Ui {
         int position = prefs.getInt("position", 0);
         barTop = position < 2;
         barLeft = position % 2 == 0;
-        toolbar = Math.min(prefs.getInt("toolbar", SIDE_BAR), SIDE_BAR);
+        toolbar = Math.min(prefs.getInt("toolbar", FLOATING), SIDE_BAR);
         rail = toolbar == SIDE_BAR && !isRemote();
-        stripAt = isRemote() ? STRIP_HIDDEN : prefs.getInt("strip", STRIP_HIDDEN);
+        stripAt = isRemote() ? STRIP_HIDDEN : prefs.getInt("strip", STRIP_LEFT);
         if (rail || isRemote()) barTop = barLeft = true;
         hideSeconds = prefs.getInt("hide", 0);
         glass = prefs.getInt("style", 1) == 1;
@@ -237,12 +251,18 @@ public class MainActivity extends Activity implements Browser.Ui {
         return true;
     }
 
-    /** Moves existing installs to the new layout and style once; later choices stick. */
+    /** Moves existing installs to each new set of defaults once; later choices stick. */
     private void applyNewDefaults() {
-        if (prefs.getInt("defaults", 1) >= 2) return;
-        SharedPreferences.Editor edit = prefs.edit().putInt("defaults", 2);
-        edit.putInt("toolbar", SIDE_BAR).putInt("style", 1);
-        if (prefs.getInt("size", DEFAULT_SIZE) < DEFAULT_SIZE) edit.putInt("size", DEFAULT_SIZE);
+        int had = prefs.getInt("defaults", 1);
+        if (had >= 3) return;
+        SharedPreferences.Editor edit = prefs.edit().putInt("defaults", 3);
+        if (had < 2) {
+            edit.putInt("style", 1);
+            if (prefs.getInt("size", DEFAULT_SIZE) < DEFAULT_SIZE) {
+                edit.putInt("size", DEFAULT_SIZE);
+            }
+        }
+        edit.putInt("toolbar", FLOATING).putInt("strip", STRIP_LEFT);
         edit.apply();
     }
 
@@ -465,6 +485,9 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** Tabs that stay on screen: icon and name in a row, or icons alone down a side. */
     private View buildStrip(boolean vertical) {
         stripShown = null;
+        openChip = null;
+        barAddress = null;
+        barStar = null;
         stripList = new LinearLayout(this);
         stripList.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         stripList.setGravity(vertical ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
@@ -472,14 +495,91 @@ public class MainActivity extends Activity implements Browser.Ui {
         FrameLayout scroll = vertical ? new ScrollView(this) : new HorizontalScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setBackgroundColor(night ? Color.BLACK : variant);
         scroll.addView(stripList, new FrameLayout.LayoutParams(
                 vertical ? match() : wrap(), vertical ? wrap() : match()));
-        return scroll;
+        if (vertical) {
+            scroll.setBackgroundColor(night ? Color.BLACK : variant);
+            return scroll;
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setBackgroundColor(night ? Color.BLACK : variant);
+        // Takes the first focus, so that the address field does not have it from the start.
+        row.setFocusableInTouchMode(true);
+        View pill = addressBar();
+        pill.setBackground(tubes ? tube(0, 20) : round(surface, 20));
+        barAddress.setOnFocusChangeListener((v, focused) -> {
+            if (!focused) ((EditText) v).setText(browser.tab().url);
+        });
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, match(), 2);
+        p.setMargins(dp(4), dp(4), 0, dp(4));
+        row.addView(pill, p);
+        row.addView(scroll, new LinearLayout.LayoutParams(0, match(), 3));
+        return row;
+    }
+
+    private void closeTab(Browser.Tab tab) {
+        int now = browser.tabs.indexOf(tab);
+        if (now >= 0) browser.close(now);
+    }
+
+    /** A popover beside a side bar's tab: its address bar and star, and Close tab. */
+    private void openTabMenu(View chip, Browser.Tab tab) {
+        dismissClose();
+        LinearLayout card = column();
+        card.setPadding(dp(8), dp(8), dp(8), dp(4));
+        GradientDrawable shape = round(surface, 16);
+        shape.setStroke(raw(1), outline);
+        card.setBackground(shape);
+        card.setFocusableInTouchMode(true);
+
+        View pill = addressBar();
+        pill.setBackground(round(variant, 20));
+        card.addView(pill, new LinearLayout.LayoutParams(match(), dp(42)));
+        showAddress(barAddress, barStar, tab);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), 0, dp(12), 0);
+        ImageView cross = new ImageView(this);
+        cross.setImageResource(R.drawable.ic_close);
+        cross.setImageTintList(ColorStateList.valueOf(ink));
+        row.addView(cross, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView label = text("Close tab", 14, ink);
+        label.setPadding(dp(8), 0, 0, 0);
+        row.addView(label);
+        row.setOnClickListener(v -> {
+            dismissClose();
+            closeTab(tab);
+        });
+        card.addView(row, new LinearLayout.LayoutParams(match(), dp(44)));
+
+        int width = Math.min(dp(360), root.getWidth() - insets.left - insets.right - dp(16));
+        card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        closing = tab;
+        closePopup = new PopupWindow(card, width, card.getMeasuredHeight(), true);
+        // A tap anywhere else puts it away.
+        closePopup.setOutsideTouchable(true);
+        closePopup.setElevation(dp(6));
+        closePopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+        closePopup.setOnDismissListener(() -> {
+            barAddress = null;
+            barStar = null;
+        });
+        int beside = stripAt == STRIP_LEFT ? chip.getWidth() + dp(4) : -width - dp(4);
+        closePopup.showAsDropDown(chip, beside, -chip.getHeight());
+    }
+
+    private void dismissClose() {
+        if (closePopup != null) closePopup.dismiss();
+        closePopup = null;
+        closing = null;
     }
 
     private void fillStrip() {
         if (stripList == null) return;
+        // The offer to close goes if some other tab is now the open one.
+        if (closing != null && closing != browser.tab()) dismissClose();
         stripList.removeAllViews();
         boolean vertical = stripList.getOrientation() == LinearLayout.VERTICAL;
         for (int i = 0; i < browser.tabs.size(); i++) {
@@ -495,6 +595,11 @@ public class MainActivity extends Activity implements Browser.Ui {
             chip.setOnClickListener(v -> {
                 int now = browser.tabs.indexOf(tab);
                 if (now < 0) return;
+                // A side bar has no room for a button on each tab: the open one offers it.
+                if (vertical && now == browser.current) {
+                    openTabMenu(v, tab);
+                    return;
+                }
                 expand(false);
                 browser.select(now);
             });
@@ -509,11 +614,15 @@ public class MainActivity extends Activity implements Browser.Ui {
                 label.setMaxWidth(dp(120));
                 label.setPadding(dp(8), 0, 0, 0);
                 chip.addView(label, new LinearLayout.LayoutParams(wrap(), wrap()));
-                chip.setPadding(dp(8), 0, dp(12), 0);
+                chip.setPadding(dp(8), 0, dp(2), 0);
+                ImageButton close = icon(R.drawable.ic_close, "Close " + name, v -> closeTab(tab));
+                close.setPadding(dp(7), dp(7), dp(7), dp(7));
+                chip.addView(close, new LinearLayout.LayoutParams(dp(32), match()));
                 p = new LinearLayout.LayoutParams(wrap(), match());
                 p.rightMargin = dp(4);
             }
             stripList.addView(chip, p);
+            if (open) openChip = chip;
             // Brings a newly chosen tab into view, without undoing the user's own scrolling.
             if (open && tab != stripShown) {
                 stripShown = tab;
@@ -533,10 +642,12 @@ public class MainActivity extends Activity implements Browser.Ui {
         bar.setGravity(Gravity.CENTER_HORIZONTAL);
         bar.setPadding(0, dp(8), 0, dp(8));
         bar.setBackgroundColor(night ? Color.BLACK : variant);
-        addButton(bar, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
+        addButton(bar, R.drawable.ic_home, "Home", v -> openHome());
         addNav(bar, mini);
         // What it opens here is the address bar and the tabs, so it shows a sliding panel.
         sideToggle = addButton(bar, R.drawable.ic_panel, "Address and tabs", v -> expand(!expanded));
+        // A bar of tabs does its work.
+        if (stripAt != STRIP_HIDDEN) sideToggle.setVisibility(View.GONE);
         // Settings sits apart, at the foot of the bar.
         bar.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
         addButton(bar, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
@@ -583,8 +694,15 @@ public class MainActivity extends Activity implements Browser.Ui {
         if (!glass && !tubes) ((GradientDrawable) shape).setStroke(raw(1), outline);
         bar.setBackground(shape);
         bar.setElevation(lift(6));
-        addNav(bar, mini);
-        addButton(bar, R.drawable.ic_expand, "Expand toolbar", v -> expand(true));
+        // A bar of tabs has the address, so the panel's button gives way to Home and Settings.
+        if (stripAt == STRIP_HIDDEN) {
+            addNav(bar, mini);
+            addButton(bar, R.drawable.ic_expand, "Expand toolbar", v -> expand(true));
+        } else {
+            addButton(bar, R.drawable.ic_home, "Home", v -> openHome());
+            addNav(bar, mini);
+            addButton(bar, R.drawable.ic_settings, "Settings", v -> openScreen(SETTINGS));
+        }
         return bar;
     }
 
@@ -632,7 +750,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         second.setGravity(Gravity.CENTER_VERTICAL);
         second.setPadding(0, dp(2), 0, 0);
         if (!rail) {
-            addButton(second, R.drawable.ic_home, "Home", v -> openScreen(BOOKMARKS));
+            addButton(second, R.drawable.ic_home, "Home", v -> openHome());
         }
         second.addView(buildAddress(), new LinearLayout.LayoutParams(0, dp(42), 1));
         if (!rail) {
@@ -692,27 +810,46 @@ public class MainActivity extends Activity implements Browser.Ui {
         return card;
     }
 
+    /** The panel's address bar, with its star. */
     private View buildAddress() {
+        // The tab bar's own, built before the panel, must be kept.
+        EditText stripAddress = barAddress;
+        ImageButton stripStar = barStar;
+        View pill = addressBar();
+        address = barAddress;
+        star = barStar;
+        barAddress = stripAddress;
+        barStar = stripStar;
+        return pill;
+    }
+
+    /** An address field and bookmark star; they are left in barAddress and barStar. */
+    private View addressBar() {
         LinearLayout pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
 
-        address = field("Search or type URL",
+        EditText input = field("Search or type URL",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setBackground(null);
-        address.setPadding(dp(16), 0, dp(4), 0);
-        address.setSelectAllOnFocus(true);
-        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        address.setOnEditorActionListener((v, action, event) -> {
-            String url = Web.toUrl(address.getText().toString());
+        input.setBackground(null);
+        input.setPadding(dp(16), 0, dp(4), 0);
+        input.setSelectAllOnFocus(true);
+        input.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setOnEditorActionListener((v, action, event) -> {
+            String url = Web.toUrl(input.getText().toString());
             if (url.isEmpty()) return true;
             expand(false);
+            hideKeyboard();
+            dismissClose();
             browser.open(url);
             return true;
         });
-        pill.addView(address, new LinearLayout.LayoutParams(0, match(), 1));
+        pill.addView(input, new LinearLayout.LayoutParams(0, match(), 1));
 
-        star = icon(R.drawable.ic_star, "Bookmark this page", v -> browser.toggleBookmark());
-        pill.addView(star, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        ImageButton mark = icon(R.drawable.ic_star, "Bookmark this page",
+                v -> browser.toggleBookmark());
+        pill.addView(mark, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        barAddress = input;
+        barStar = mark;
         return pill;
     }
 
@@ -843,6 +980,18 @@ public class MainActivity extends Activity implements Browser.Ui {
                 .withEndAction(() -> miniBar.setVisibility(View.INVISIBLE)).start();
     }
 
+    /** Home takes the open tab's place. The phone's remote has no page, so it lays it over. */
+    private void openHome() {
+        if (isRemote()) {
+            openScreen(HOME);
+            return;
+        }
+        expand(false);
+        dismissClose();
+        screen = null;
+        browser.goHome();
+    }
+
     private void openScreen(String name) {
         screen = name;
         expand(false, false);
@@ -905,10 +1054,8 @@ public class MainActivity extends Activity implements Browser.Ui {
             if (tab.url.isEmpty()) fillNewTabPage();
         }
 
-        if (!address.hasFocus()) address.setText(tab.url);
-        boolean saved = browser.isBookmarked(tab.url);
-        star.setImageResource(saved ? R.drawable.ic_star_filled : R.drawable.ic_star);
-        star.setImageTintList(saved ? null : ColorStateList.valueOf(ink));
+        showAddress(address, star, tab);
+        showAddress(barAddress, barStar, tab);
         fillTabs();
         fillStrip();
 
@@ -922,9 +1069,20 @@ public class MainActivity extends Activity implements Browser.Ui {
         // Page updates arrive often; they must not bring back buttons that have hidden.
         else if (!expanded && miniBar != null && miniBar.getVisibility() == View.GONE) wake();
         updateBlur(false);
-        if (BOOKMARKS.equals(screen)) fillBookmarks();
+        if (HOME.equals(screen)) {
+            screenHeader("Home");
+            fillHome(screenPage, 0);
+        }
         else if (SETTINGS.equals(screen)) fillSettings();
         onProgress();
+    }
+
+    private void showAddress(EditText field, ImageButton mark, Browser.Tab tab) {
+        if (field == null) return;
+        if (!field.hasFocus()) field.setText(tab.url);
+        boolean saved = browser.isBookmarked(tab.url);
+        mark.setImageResource(saved ? R.drawable.ic_star_filled : R.drawable.ic_star);
+        mark.setImageTintList(saved ? null : ColorStateList.valueOf(ink));
     }
 
     @Override public void onProgress() {
@@ -1059,58 +1217,111 @@ public class MainActivity extends Activity implements Browser.Ui {
         newTabPage.removeAllViews();
         newTabPage.setGravity(Gravity.CENTER_HORIZONTAL);
         newTabPage.setPadding(cardDp(8), 0, cardDp(8), cardDp(8));
+        // Clear of the floating buttons, where there are any.
+        fillHome(newTabPage, rail ? 16 : 68);
+    }
 
+    /** The home page: a search box and the bookmarks as big cards, the last one adding more. */
+    private void fillHome(LinearLayout page, int top) {
         TextView search = text("Search or type URL", 14, muted);
         search.setGravity(Gravity.CENTER_VERTICAL);
         search.setPadding(dp(20), 0, dp(20), 0);
         search.setBackground(box(variant, 24, 1));
         search.setOnClickListener(v -> {
-            expand(true);
-            address.requestFocus();
-            getSystemService(InputMethodManager.class).showSoftInput(address, 0);
+            if (screen != null) closeScreen();
+            EditText field = address;
+            if (stripAt == STRIP_HIDDEN) {
+                expand(true);
+            } else {
+                // A side bar keeps its address bar in the open tab's popover.
+                if (barAddress == null && openChip != null) openTabMenu(openChip, browser.tab());
+                field = barAddress;
+            }
+            if (field == null) return;
+            field.requestFocus();
+            getSystemService(InputMethodManager.class).showSoftInput(field, 0);
         });
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(match(), dp(48));
-        // Clear of the floating buttons, where there are any.
-        searchParams.setMargins(dp(24), dp(rail ? 16 : 68), dp(24), dp(12));
-        newTabPage.addView(search, searchParams);
+        searchParams.setMargins(dp(24), dp(top), dp(24), dp(12));
+        page.addView(search, searchParams);
 
         // As many big cards across as fit: two on a phone or a narrow pane, up to four.
         int width = Math.round(getResources().getConfiguration().screenWidthDp
                 * getResources().getDisplayMetrics().density);
         int columns = Math.max(2, Math.min(4, width / dp(180)));
         LinearLayout row = null;
-        for (int i = 0; i < browser.bookmarks.size(); i++) {
-            Web.Bookmark bookmark = browser.bookmarks.get(i);
+        int cards = browser.bookmarks.size() + 1;
+        for (int i = 0; i < cards; i++) {
             if (i % columns == 0) {
                 row = new LinearLayout(this);
-                newTabPage.addView(row, new LinearLayout.LayoutParams(match(), wrap()));
+                page.addView(row, new LinearLayout.LayoutParams(match(), wrap()));
             }
-            LinearLayout card = column();
-            card.setGravity(Gravity.CENTER_HORIZONTAL);
-            card.setPadding(cardDp(8), cardDp(16), cardDp(8), cardDp(14));
-            card.setBackground(tubes ? tube(i, 16) : panel(variant, 16));
-            card.setOnClickListener(v -> openBookmark(bookmark));
-            card.addView(badge(bookmark, i, 72));
-
-            TextView label = cardText(name(bookmark), 18, ink);
-            label.setTypeface(Typeface.DEFAULT_BOLD);
-            label.setGravity(Gravity.CENTER);
-            label.setPadding(0, cardDp(10), 0, 0);
-            card.addView(label, new LinearLayout.LayoutParams(match(), wrap()));
-            TextView site = cardText(domain(bookmark.url), 13, muted);
-            site.setGravity(Gravity.CENTER);
-            card.addView(site, new LinearLayout.LayoutParams(match(), wrap()));
-
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, wrap(), 1);
+            View card = i < browser.bookmarks.size()
+                    ? bookmarkCard(browser.bookmarks.get(i), i) : addCard(i);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, match(), 1);
             p.setMargins(cardDp(6), cardDp(6), cardDp(6), cardDp(6));
             row.addView(card, p);
         }
         // Keeps the cards of a short last row the same width as the rest.
-        for (int i = browser.bookmarks.size(); i % columns != 0; i++) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 0, 1);
+        for (int i = cards; i % columns != 0; i++) {
+            // Every card in a row must fill it, or a LinearLayout gives the row no height.
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, match(), 1);
             p.setMargins(cardDp(6), 0, cardDp(6), 0);
             row.addView(new View(this), p);
         }
+    }
+
+    private LinearLayout cardColumn(int index) {
+        LinearLayout card = column();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(cardDp(8), cardDp(16), cardDp(8), cardDp(14));
+        card.setBackground(tubes ? tube(index, 16) : panel(variant, 16));
+        return card;
+    }
+
+    /** A bookmark, with its delete button in the top right corner. */
+    private View bookmarkCard(Web.Bookmark bookmark, int index) {
+        LinearLayout card = cardColumn(index);
+        card.setOnClickListener(v -> openBookmark(bookmark));
+        card.addView(badge(bookmark, index, 72));
+
+        TextView label = cardText(name(bookmark), 18, ink);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, cardDp(10), 0, 0);
+        card.addView(label, new LinearLayout.LayoutParams(match(), wrap()));
+        TextView site = cardText(domain(bookmark.url), 13, muted);
+        site.setGravity(Gravity.CENTER);
+        card.addView(site, new LinearLayout.LayoutParams(match(), wrap()));
+
+        FrameLayout holder = new FrameLayout(this);
+        holder.addView(card, new FrameLayout.LayoutParams(match(), match()));
+        ImageButton delete = icon(R.drawable.ic_delete, "Delete " + name(bookmark),
+                v -> confirmDelete(bookmark));
+        delete.setPadding(cardDp(9), cardDp(9), cardDp(9), cardDp(9));
+        // Above the card, which is raised in some styles.
+        delete.setElevation(dp(8));
+        delete.setOutlineProvider(null);
+        holder.addView(delete, new FrameLayout.LayoutParams(
+                cardDp(40), cardDp(40), Gravity.TOP | Gravity.RIGHT));
+        return holder;
+    }
+
+    private View addCard(int index) {
+        LinearLayout card = cardColumn(index);
+        card.setGravity(Gravity.CENTER);
+        card.setOnClickListener(v -> editBookmark(null));
+        ImageView plus = new ImageView(this);
+        plus.setImageResource(R.drawable.ic_add);
+        plus.setImageTintList(ColorStateList.valueOf(ink));
+        plus.setBackground(round(variant, 36));
+        plus.setPadding(cardDp(20), cardDp(20), cardDp(20), cardDp(20));
+        card.addView(plus, new LinearLayout.LayoutParams(cardDp(72), cardDp(72)));
+        TextView label = cardText("Add bookmark", 16, ink);
+        label.setGravity(Gravity.CENTER);
+        label.setPadding(0, cardDp(10), 0, 0);
+        card.addView(label, new LinearLayout.LayoutParams(match(), wrap()));
+        return card;
     }
 
     private void openBookmark(Web.Bookmark bookmark) {
@@ -1122,11 +1333,9 @@ public class MainActivity extends Activity implements Browser.Ui {
     /** Title bar with a close arrow, shared by the bookmarks and settings screens. */
     private LinearLayout screenHeader(String title) {
         screenPage.removeAllViews();
-        // Glass lets the blurred page show through bookmarks; settings are always flat.
-        boolean seeThrough = glass && !SETTINGS.equals(screen);
         // The tube styles glow on black; settings keep the theme's own background.
         int behind = tubes && night && !SETTINGS.equals(screen) ? Color.BLACK : surface;
-        screenScroll.setBackgroundColor(seeThrough ? withAlpha(behind, 190) : behind);
+        screenScroll.setBackgroundColor(behind);
         screenPage.setPadding(cardDp(8), cardDp(8), cardDp(8), cardDp(8));
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -1149,52 +1358,6 @@ public class MainActivity extends Activity implements Browser.Ui {
         int solid = tubes && night && !SETTINGS.equals(screen) ? Color.BLACK : surface;
         header.setBackgroundColor(shift > 0 ? solid : Color.TRANSPARENT);
         header.setElevation(shift > 0 ? dp(3) : 0);
-    }
-
-    private void fillBookmarks() {
-        LinearLayout header = screenHeader("Bookmarks");
-        TextView add = chip("+ Add", true, v -> editBookmark(null));
-        if (getResources().getConfiguration().screenWidthDp < 600) {
-            add.setTextSize(13 * Math.min(scale, DEFAULT_SIZE) / 100f);
-        }
-        header.addView(add, new LinearLayout.LayoutParams(wrap(), cardDp(36)));
-
-        for (int i = 0; i < browser.bookmarks.size(); i++) {
-            Web.Bookmark bookmark = browser.bookmarks.get(i);
-            LinearLayout card = new LinearLayout(this);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(cardDp(12), cardDp(10), cardDp(8), cardDp(10));
-            card.setBackground(tubes ? tube(i, 16) : panel(variant, 16));
-            card.setOnClickListener(v -> openBookmark(bookmark));
-            card.addView(badge(bookmark, i, 56));
-
-            LinearLayout info = column();
-            info.setPadding(cardDp(16), 0, cardDp(8), 0);
-            TextView name = cardText(name(bookmark), 18, ink);
-            name.setTypeface(Typeface.DEFAULT_BOLD);
-            info.addView(name);
-            info.addView(cardText(domain(bookmark.url), 13, muted));
-            card.addView(info, new LinearLayout.LayoutParams(0, wrap(), 1));
-
-            cardButton(card, R.drawable.ic_edit, "Edit " + name(bookmark),
-                    v -> editBookmark(bookmark));
-            cardButton(card, R.drawable.ic_delete, "Delete " + name(bookmark),
-                    v -> confirmDelete(bookmark));
-
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(match(), wrap());
-            p.setMargins(cardDp(4), cardDp(4), cardDp(4), cardDp(4));
-            screenPage.addView(card, p);
-        }
-        if (browser.bookmarks.isEmpty()) {
-            screenPage.addView(text("No bookmarks yet.", 14, muted));
-        }
-    }
-
-    private void cardButton(LinearLayout card, int drawable, String description,
-            View.OnClickListener onClick) {
-        ImageButton button = icon(drawable, description, onClick);
-        button.setPadding(cardDp(9), cardDp(9), cardDp(9), cardDp(9));
-        card.addView(button, new LinearLayout.LayoutParams(cardDp(40), cardDp(40)));
     }
 
     /** The site's host name without "www.", or the address itself if it has none. */
@@ -1268,25 +1431,29 @@ public class MainActivity extends Activity implements Browser.Ui {
         });
 
         settingsHeading("Controls", true);
-        choiceRow("Tabs", STRIP_NAMES, prefs.getInt("strip", STRIP_HIDDEN), choice -> {
-            prefs.edit().putInt("strip", choice).apply();
-        });
-        choiceRow("Layout", LAYOUT_NAMES, toolbar == SIDE_BAR ? 0 : 1, choice -> {
-            prefs.edit().putInt("toolbar", choice == 0 ? SIDE_BAR : FLOATING).apply();
+        choiceRow("Layout", LAYOUT_NAMES, toolbar == FLOATING ? 0 : 1, choice -> {
+            prefs.edit().putInt("toolbar", choice == 0 ? FLOATING : SIDE_BAR).apply();
         });
         // The side bar stays put on the left, so these two only apply to floating buttons.
         if (toolbar == FLOATING) {
-            choiceRow("Position", POSITION_NAMES, prefs.getInt("position", 0), choice -> {
+            choiceRow("Floating bar position", POSITION_NAMES, prefs.getInt("position", 0), choice -> {
                 prefs.edit().putInt("position", choice).apply();
             });
             int hide = 0;
             for (int i = 0; i < HIDE_SECONDS.length; i++) {
                 if (HIDE_SECONDS[i] == hideSeconds) hide = i;
             }
-            choiceRow("Hide after", HIDE_NAMES, hide, choice -> {
+            choiceRow("Auto hide floating bar", HIDE_NAMES, hide, choice -> {
                 prefs.edit().putInt("hide", HIDE_SECONDS[choice]).apply();
             });
         }
+        int strip = 0;
+        for (int i = 0; i < STRIPS.length; i++) {
+            if (STRIPS[i] == prefs.getInt("strip", STRIP_LEFT)) strip = i;
+        }
+        choiceRow("Tabs position", STRIP_NAMES, strip, choice -> {
+            prefs.edit().putInt("strip", STRIPS[choice]).apply();
+        });
 
         settingsHeading("Browser", true);
         int agent = prefs.getInt("agent", 0);
@@ -1490,6 +1657,7 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     private void hideKeyboard() {
         if (address == null) return;
+        if (barAddress != null) barAddress.clearFocus();
         address.clearFocus();
         getSystemService(InputMethodManager.class)
                 .hideSoftInputFromWindow(address.getWindowToken(), 0);
@@ -1497,6 +1665,7 @@ public class MainActivity extends Activity implements Browser.Ui {
 
     /** Full screen video covers the whole app window, map included. */
     @Override public void onEnterFullscreen(View video) {
+        dismissClose();
         expand(false, false);
         fullscreenView = video;
         video.setBackgroundColor(Color.BLACK);
@@ -1529,6 +1698,7 @@ public class MainActivity extends Activity implements Browser.Ui {
     // Android Auto stops the screen when the car moves. The browser's pages are deliberately
     // left running so that sound carries on.
     @Override protected void onStop() {
+        dismissClose();
         if (carListener != null) unregisterReceiver(carListener);
         carListener = null;
         started = false;

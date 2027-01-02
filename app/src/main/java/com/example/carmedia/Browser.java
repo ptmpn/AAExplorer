@@ -415,6 +415,23 @@ final class Browser {
                 != Display.DEFAULT_DISPLAY;
     }
 
+    /** Turns the open tab back into a blank one, which shows the home page. Its page is gone. */
+    void goHome() {
+        Tab tab = tab();
+        exitFullscreen();
+        if (tab == mediaTab) stopPlayback();
+        if (tab.web != null) {
+            removeFromParent(tab.web);
+            tab.web.destroy();
+            tab.web = null;
+        }
+        tab.url = "";
+        tab.title = "";
+        tab.icon = null;
+        tab.progress = 100;
+        changed();
+    }
+
     boolean newTab() {
         if (tabs.size() >= MAX_TABS) return false;
         tabs.add(new Tab());
