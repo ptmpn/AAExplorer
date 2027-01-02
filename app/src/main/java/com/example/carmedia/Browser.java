@@ -346,7 +346,7 @@ final class Browser {
         if (tab.web == null || viewWidth <= 0) return;
         float density = tab.web.getResources().getDisplayMetrics().density;
         float scale = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getInt("scale", Web.PAGE_SCALES[0]) / 100f;
+                .getInt("scale", Web.DEFAULT_SCALE) / 100f;
         tab.fit = Web.fitScript(Math.round(viewWidth / density / scale), scale);
         tab.web.evaluateJavascript(tab.fit, null);
     }

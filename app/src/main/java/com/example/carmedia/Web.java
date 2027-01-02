@@ -48,8 +48,9 @@ final class Web {
      * Page scale as a percentage, the default first. Lower lays the site out
      * wider and draws it smaller.
      */
-    static final int[] PAGE_SCALES = {80, 60, 100, 120};
-    static final String[] PAGE_SCALE_NAMES = {"0.8", "0.6", "1", "1.2"};
+    static final int DEFAULT_SCALE = 100;
+    static final int[] PAGE_SCALES = {60, 80, DEFAULT_SCALE, 120, 150, 200};
+    static final String[] PAGE_SCALE_NAMES = {"0.6", "0.8", "1", "1.2", "1.5", "2"};
 
     /**
      * Has the page lay itself out {@code width} CSS pixels wide and shown at {@code scale}. The

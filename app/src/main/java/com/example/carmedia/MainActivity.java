@@ -1139,7 +1139,7 @@ public class MainActivity extends Activity implements Browser.Ui {
         });
         int pageScale = 0;
         for (int i = 0; i < Web.PAGE_SCALES.length; i++) {
-            if (Web.PAGE_SCALES[i] == prefs.getInt("scale", Web.PAGE_SCALES[0])) pageScale = i;
+            if (Web.PAGE_SCALES[i] == prefs.getInt("scale", Web.DEFAULT_SCALE)) pageScale = i;
         }
         choiceRow("Page scale", Web.PAGE_SCALE_NAMES, pageScale, choice -> {
             prefs.edit().putInt("scale", Web.PAGE_SCALES[choice]).apply();

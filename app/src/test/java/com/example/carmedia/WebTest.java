@@ -1,5 +1,6 @@
 package com.example.carmedia;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -50,7 +51,9 @@ public class WebTest {
     }
 
     @Test public void pagesAreLaidOutWideAndShownSmall() {
-        assertEquals(80, Web.PAGE_SCALES[0]);
+        assertEquals(100, Web.DEFAULT_SCALE);
+        assertArrayEquals(new int[] {60, 80, 100, 120, 150, 200}, Web.PAGE_SCALES);
+        assertEquals(Web.PAGE_SCALES.length, Web.PAGE_SCALE_NAMES.length);
         String script = Web.fitScript(2000, 0.6f);
         assertTrue(script.contains("width=2000, initial-scale=0.6000"));
         assertTrue(script.contains(".player-container.sticky-player{position:absolute!important}"));

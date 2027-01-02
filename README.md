@@ -118,7 +118,7 @@ Not tested: driving behaviour, Monomax, Netflix, HBO Max, any sign-in.
 ## Phone and car together
 
 While a car is connected, the phone app is a remote control: address bar, tabs, bookmarks
-and settings, with the page shown only on the car. Settings, Page scale (0.8 by default, or 0.6, 1, 1.2) sets how small pages are drawn.
+and settings, with the page shown only on the car. Settings, Page scale (0.6, 0.8, 1, 1.2, 1.5 or 2; 1 by default) sets how small pages are drawn.
 
 ## Steering wheel buttons
 
